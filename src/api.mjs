@@ -78,6 +78,28 @@ async function getData(store) {
   return seeded;
 }
 
+/* ---------- business overview (admin only, stored apart from client-visible data) ---------- */
+const optNum = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+const text = (v, max) => String(v ?? '').slice(0, max);
+function cleanBusiness(b) {
+  if (!b || !Array.isArray(b.months)) return null;
+  const byMonth = new Map();
+  for (const m of b.months) {
+    if (!m || !/^\d{4}-(0[1-9]|1[0-2])$/.test(m.month) || byMonth.has(m.month)) return null;
+    byMonth.set(m.month, {
+      month: m.month,
+      streams: (Array.isArray(m.streams) ? m.streams : []).filter(s => s && s.name).map(s => ({ name: text(s.name, 80), amount: optNum(s.amount) })),
+      expenses: optNum(m.expenses),
+      partial: Boolean(m.partial),
+      billed: optNum(m.billed), adSpend: optNum(m.adSpend),
+      leads: optNum(m.leads), internalLeads: optNum(m.internalLeads), qualified: optNum(m.qualified),
+      recruitSpend: optNum(m.recruitSpend), recruitLeads: optNum(m.recruitLeads),
+      note: text(m.note, 1000),
+    });
+  }
+  return { asOf: text(b.asOf, 40), months: [...byMonth.values()].sort((x, y) => x.month.localeCompare(y.month)) };
+}
+
 /* ---------- simple per-instance login throttle ---------- */
 const attempts = new Map();
 function throttled(ip) {
@@ -133,6 +155,17 @@ export async function handle(request, { store, env, ip = 'local' }) {
       const db = { settings: { ...emptySettings(), ...(b.settings || {}) }, agents: b.agents, managers: b.managers };
       await store.set('db', db);
       return json(db);
+    }
+
+    if (route === 'business') {
+      if (!isAdmin) return adminOnly();
+      if (method === 'GET') return json((await store.get('business')) || { asOf: '', months: [] });
+      if (method === 'PUT') {
+        const clean = cleanBusiness(await body());
+        if (!clean) return json({ error: 'Expected { months: [{ month: "YYYY-MM", ... }] } with no repeated months' }, 400);
+        await store.set('business', clean);
+        return json(clean);
+      }
     }
 
     if (route === 'users' && method === 'GET') {

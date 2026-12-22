@@ -3,8 +3,9 @@
 A login-protected reporting site that shows Allied Elite Financial everything One Stop Marketing Solutions has built and manages for them. Hosted on **Netlify**.
 
 ## Tabs
+- **Business Overview** (admin only) – revenue, expenses, profit, campaign leads and cost per lead by month, plus a "Needs attention" list. Stored separately; the API refuses it to the client login.
 - **Summary** – one-page overview for the client: websites built (active/inactive), social accounts managed, posts deployed, total traffic, leads, sales manager pages, plus trend charts. Has a Print / PDF button.
-- **Agent Websites** – every agent website with active/inactive status, total count, filter and search.
+- **Agent Websites** – every agent website with active / in progress / inactive status and a stage note, total count, filter and search.
 - **Social Media** – every agent's managed social accounts and posts deployed per agent per month.
 - **Analytics** – collective traffic across all sites plus a per-agent drill-down.
 - **Sales Manager Pages** – every sales manager page, agents under management, and traffic.
@@ -37,7 +38,8 @@ All portal data and logins are stored in **Netlify Blobs** on the site — no da
 - *Add agent / Add sales manager* – new entries; *Edit* to change websites, status, socials, or monthly numbers.
 - *Monthly quick entry* – pick a month and type posts, visitors, page views and leads for everyone at once.
 - Click any **Active/Inactive** badge to flip a status.
-- *Download backup (JSON)* regularly; *Import JSON* restores one.
+- *Business Overview → Add month* – enter that month's revenue, expenses and campaign numbers. Leave unknown boxes empty.
+- *Download backup (JSON)* regularly (includes the business figures, so keep it private); *Import JSON* restores one.
 Changes are live for the client immediately.
 
 **Design or features (code):** commit to the GitHub branch Netlify deploys from; Netlify rebuilds automatically in about a minute. Data is not affected by redeploys.
@@ -59,3 +61,6 @@ Open http://localhost:3000. Local data is stored in `data/local/` (not committed
 - `src/api.mjs` – login, sessions and data API (shared by Netlify and local dev)
 - `netlify/functions/api.mjs` – Netlify Function wrapper using Netlify Blobs
 - `scripts/dev.mjs` – local preview server
+
+## Private data
+This repository is public. Never commit real client names, lead lists or financial figures. Put import files in `data/private/` (ignored by git) and load them through **Manage Data → Import JSON**.

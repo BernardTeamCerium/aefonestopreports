@@ -1,7 +1,7 @@
 'use strict';
 
 /* ---------------- state ---------------- */
-const state = { user: null, data: null, month: null, charts: [], websiteFilter: 'all', analyticsAgent: null };
+const state = { user: null, data: null, business: null, businessMonth: null, month: null, charts: [], websiteFilter: 'all', analyticsAgent: null };
 const PLATFORMS = ['Facebook', 'Instagram', 'LinkedIn', 'TikTok', 'YouTube', 'X (Twitter)', 'Google Business', 'Pinterest', 'Threads'];
 const COLORS = ['#161616', '#ff5500', '#f5a300', '#7a7a7a', '#c43c00', '#2f80ed', '#1f9d55', '#9b51e0'];
 
@@ -81,7 +81,7 @@ $('#login-form').addEventListener('submit', async e => {
 });
 $('#logout-btn').addEventListener('click', async () => {
   await api('/api/logout', { method: 'POST' }).catch(() => {});
-  state.user = null; state.data = null;
+  state.user = null; state.data = null; state.business = null; state.businessMonth = null;
   destroyCharts();
   showLogin();
 });
@@ -89,6 +89,7 @@ $('#logout-btn').addEventListener('click', async () => {
 async function enterApp(user) {
   state.user = user;
   state.data = await api('/api/data');
+  state.business = isAdmin() ? await api('/api/business') : null;
   document.body.classList.toggle('is-admin', isAdmin());
   $('#user-chip').textContent = isAdmin() ? `${user.name} · Admin` : '';
   $('#user-chip').hidden = !isAdmin();
@@ -107,12 +108,12 @@ function refreshMonths() {
 $('#month-select').addEventListener('change', e => { state.month = e.target.value; route(); });
 
 /* ---------------- routing ---------------- */
-const views = { summary: viewSummary, websites: viewWebsites, socials: viewSocials, analytics: viewAnalytics, managers: viewManagers, manage: viewManage };
+const views = { business: el => viewBusiness(el), summary: viewSummary, websites: viewWebsites, socials: viewSocials, analytics: viewAnalytics, managers: viewManagers, manage: viewManage };
 window.addEventListener('hashchange', route);
 function route() {
   if (!state.data) return;
   let tab = (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
-  if (!views[tab] || (tab === 'manage' && !isAdmin())) tab = 'summary';
+  if (!views[tab] || (['manage', 'business'].includes(tab) && !isAdmin())) tab = 'summary';
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
   destroyCharts();
   views[tab]($('#main'));
@@ -122,11 +123,13 @@ function route() {
 function totals(m) {
   const { agents, managers } = state.data;
   const active = agents.filter(a => a.status === 'active');
+  const building = agents.filter(a => a.status === 'building').length;
   const socialsCount = sumBy(agents, a => (a.socials || []).length);
   const managedAgents = agents.filter(a => (a.socials || []).length);
   return {
     active: active.length,
-    inactive: agents.length - active.length,
+    building,
+    inactive: agents.length - active.length - building,
     socialsCount,
     managedAgents: managedAgents.length,
     posts: sumBy(agents, a => mstat(a, m, 'posts')),
@@ -141,10 +144,14 @@ function totals(m) {
     mgrLeads: sumBy(managers, x => mstat(x, m, 'leads')),
   };
 }
+const STATUSES = { active: 'Active', building: 'In progress', inactive: 'Inactive' };
+const statusOptions = cur => Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${v === (STATUSES[cur] ? cur : 'inactive') ? 'selected' : ''}>${l}</option>`).join('');
+// Traffic, posts and leads show a dash until at least one month has been entered, so a blank never reads as zero.
+const recorded = n => (allMonths().length ? fmt(n) : '—');
 const kpi = (label, value, sub = '', cls = '') => `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
 const statusBadge = (s, clickableId) => {
-  const cls = s === 'active' ? 'active' : 'inactive';
-  const text = s === 'active' ? 'Active' : 'Inactive';
+  const cls = STATUSES[s] ? s : 'inactive';
+  const text = STATUSES[cls];
   return clickableId && isAdmin()
     ? `<button class="badge ${cls}" data-toggle="${esc(clickableId)}" title="Click to toggle">${text}</button>`
     : `<span class="badge ${cls}">${text}</span>`;
@@ -161,7 +168,7 @@ function viewSummary(el) {
   const allTimeVisitors = sumBy(months, mm => { const x = totals(mm); return x.agentVisitors + x.mgrVisitors; });
   const allTimePosts = sumBy(months, mm => totals(mm).posts);
 
-  const top = [...state.data.agents].sort((a, b) => mstat(b, m, 'visitors') - mstat(a, m, 'visitors')).slice(0, 5);
+  const top = !m ? [] : [...state.data.agents].sort((a, b) => mstat(b, m, 'visitors') - mstat(a, m, 'visitors')).slice(0, 5);
 
   el.innerHTML = `
     <div class="page-head">
@@ -171,17 +178,17 @@ function viewSummary(el) {
       <button class="btn" onclick="window.print()">Print / PDF</button>
     </div>
     <div class="kpis">
-      ${kpi('Agent websites built', fmt(state.data.agents.length), `${fmt(t.active)} active · ${fmt(t.inactive)} inactive`)}
+      ${kpi('Agent websites built', fmt(t.active + t.inactive), `${fmt(t.active)} active · ${fmt(t.building)} more in progress`)}
       ${kpi('Social accounts managed', fmt(t.socialsCount), `across ${fmt(t.managedAgents)} agents`)}
-      ${kpi('Posts deployed', fmt(t.posts), tp ? delta(t.posts, tp.posts) : monthLabel(m))}
-      ${kpi('Total website traffic', fmt(totalTraffic), tp ? delta(totalTraffic, tp.agentVisitors + tp.mgrVisitors) : 'visitors this month', 'navy')}
-      ${kpi('Leads generated', fmt(t.agentLeads + t.mgrLeads), 'from agent & manager pages', 'navy')}
-      ${kpi('Sales manager pages', fmt(t.mgrPages), `${fmt(t.mgrActive)} active · ${fmt(t.mgrAgents)} agents under management`, 'navy')}
+      ${kpi('Posts deployed', recorded(t.posts), tp ? delta(t.posts, tp.posts) : monthLabel(m))}
+      ${kpi('Total website traffic', recorded(totalTraffic), tp ? delta(totalTraffic, tp.agentVisitors + tp.mgrVisitors) : 'visitors this month', 'navy')}
+      ${kpi('Leads generated', recorded(t.agentLeads + t.mgrLeads), 'from agent & manager pages', 'navy')}
+      ${kpi('Sales manager pages', fmt(t.mgrPages), `${fmt(t.mgrActive)} active${t.mgrAgents ? ` · ${fmt(t.mgrAgents)} agents under management` : ''}`, 'navy')}
     </div>
     <div class="kpis">
-      ${kpi('All-time visitors', fmt(allTimeVisitors), `${months.length} months tracked`)}
-      ${kpi('All-time posts', fmt(allTimePosts), `${months.length} months tracked`)}
-      ${kpi('Page views this month', fmt(t.agentViews + t.mgrViews), 'agent + manager pages')}
+      ${kpi('All-time visitors', recorded(allTimeVisitors), `${months.length} months tracked`)}
+      ${kpi('All-time posts', recorded(allTimePosts), `${months.length} months tracked`)}
+      ${kpi('Page views this month', recorded(t.agentViews + t.mgrViews), 'agent + manager pages')}
     </div>
     <div class="grid-2">
       <div class="card"><h3>Collective traffic by month</h3><div class="chart-box"><canvas id="c-traffic"></canvas></div></div>
@@ -189,9 +196,9 @@ function viewSummary(el) {
     </div>
     <div class="grid-2" style="margin-top:1.25rem">
       <div class="card"><h3>Agent website status</h3><div class="chart-box"><canvas id="c-status"></canvas></div></div>
-      <div class="card"><h3>Top agents by traffic · ${monthLabel(m, true)}</h3>
+      <div class="card"><h3>Top agents by traffic${m ? ` · ${monthLabel(m, true)}` : ''}</h3>
         <div class="table-wrap"><table><thead><tr><th>Agent</th><th>Status</th><th class="num">Visitors</th><th class="num">Posts</th><th class="num">Leads</th></tr></thead>
-        <tbody>${top.map(a => `<tr><td>${esc(a.name)}</td><td>${statusBadge(a.status)}</td><td class="num">${fmt(mstat(a, m, 'visitors'))}</td><td class="num">${fmt(mstat(a, m, 'posts'))}</td><td class="num">${fmt(mstat(a, m, 'leads'))}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No agents yet</td></tr>'}</tbody></table></div>
+        <tbody>${top.map(a => `<tr><td>${esc(a.name)}</td><td>${statusBadge(a.status)}</td><td class="num">${fmt(mstat(a, m, 'visitors'))}</td><td class="num">${fmt(mstat(a, m, 'posts'))}</td><td class="num">${fmt(mstat(a, m, 'leads'))}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">${m ? 'No agents yet' : 'No monthly traffic entered yet'}</td></tr>`}</tbody></table></div>
       </div>
     </div>`;
 
@@ -203,7 +210,7 @@ function viewSummary(el) {
   chart('c-posts', { type: 'line', data: { labels, datasets: [
     { label: 'Posts', data: months.map(mm => totals(mm).posts), borderColor: COLORS[1], backgroundColor: 'rgba(255,85,0,.12)', fill: true, tension: .3 },
   ] }, options: { scales: { y: { beginAtZero: true } } } });
-  chart('c-status', { type: 'doughnut', data: { labels: ['Active', 'Inactive'], datasets: [{ data: [t.active, t.inactive], backgroundColor: ['#1f9d55', '#d0d5dd'] }] } });
+  chart('c-status', { type: 'doughnut', data: { labels: ['Active', 'In progress', 'Inactive'], datasets: [{ data: [t.active, t.building, t.inactive], backgroundColor: ['#1f9d55', '#f5a300', '#d0d5dd'] }] } });
 }
 
 /* ---------------- Agent Websites ---------------- */
@@ -212,22 +219,24 @@ function viewWebsites(el) {
   const f = state.websiteFilter;
   const list = agents.filter(a => f === 'all' || a.status === f).sort((a, b) => a.name.localeCompare(b.name));
   const active = agents.filter(a => a.status === 'active').length;
+  const building = agents.filter(a => a.status === 'building').length;
   el.innerHTML = `
     <div class="page-head"><div><h2>Agent Websites</h2><p class="muted">Every agent website built by One Stop Marketing</p></div>
       ${isAdmin() ? '<button class="btn btn-primary" id="add-agent">+ Add agent</button>' : ''}</div>
     <div class="kpis">
-      ${kpi('Total websites', fmt(agents.length))}
+      ${kpi('Total websites', fmt(agents.length), 'built and in progress')}
       ${kpi('Active', fmt(active), agents.length ? Math.round(active / agents.length * 100) + '% of all sites' : '')}
-      ${kpi('Inactive', fmt(agents.length - active), '', 'navy')}
+      ${kpi('In progress', fmt(building), 'in development or scheduled')}
+      ${kpi('Inactive', fmt(agents.length - active - building), '', 'navy')}
     </div>
     <div class="card">
       <div class="toolbar" style="margin-bottom:.75rem">
-        <div class="filters">${['all', 'active', 'inactive'].map(k => `<button class="btn btn-sm ${f === k ? 'on' : ''}" data-filter="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
+        <div class="filters">${Object.entries({ all: 'All', ...STATUSES }).map(([k, l]) => `<button class="btn btn-sm ${f === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>
         <input id="search" placeholder="Search agents…" style="margin-left:auto;min-width:200px">
       </div>
       <div class="table-wrap"><table id="tbl"><thead><tr><th>#</th><th>Agent</th><th>Website</th><th>Launched</th><th>Status</th>${isAdmin() ? '<th></th>' : ''}</tr></thead>
       <tbody>${list.map((a, i) => `<tr data-name="${esc(a.name.toLowerCase())}"><td>${i + 1}</td><td><strong>${esc(a.name)}</strong><div class="muted" style="font-size:.82rem">${esc(a.title)}</div></td>
-        <td>${linkOrText(a.websiteUrl, (a.websiteUrl || '').replace(/^https?:\/\//, ''))}</td><td>${esc(a.launchDate || '—')}</td><td>${statusBadge(a.status, a.id)}</td>
+        <td>${linkOrText(a.websiteUrl, (a.websiteUrl || '').replace(/^https?:\/\//, ''))}</td><td>${esc(a.launchDate || '—')}</td><td>${statusBadge(a.status, a.id)}${a.stage ? `<div class="stage">${esc(a.stage)}</div>` : ''}</td>
         ${isAdmin() ? `<td><button class="btn btn-sm" data-edit="${esc(a.id)}">Edit</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="6" class="empty">No agents ${f !== 'all' ? 'with this status' : 'yet'}</td></tr>`}</tbody></table></div>
     </div>`;
   el.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { state.websiteFilter = b.dataset.filter; route(); });
@@ -250,7 +259,7 @@ function viewSocials(el) {
     <div class="kpis">
       ${kpi('Accounts managed', fmt(accounts), `${Object.keys(byPlatform).length} platforms`)}
       ${kpi('Agents with socials', fmt(agents.filter(a => (a.socials || []).length).length))}
-      ${kpi(`Posts · ${monthLabel(m, true)}`, fmt(sumBy(agents, a => mstat(a, m, 'posts'))), '', 'navy')}
+      ${kpi(`Posts · ${monthLabel(m, true)}`, recorded(sumBy(agents, a => mstat(a, m, 'posts'))), '', 'navy')}
       ${kpi('Total followers', fmt(sumBy(agents, a => sumBy(a.socials || [], s => num(s.followers)))), 'across managed accounts', 'navy')}
     </div>
     <div class="grid-2">
@@ -393,7 +402,7 @@ function viewManage(el) {
   $('#qe-open').onclick = () => { const v = $('#qe-month').value; if (v) quickEntry(v); };
   $('#s-save').onclick = async () => { state.data.settings.clientName = $('#s-client').value.trim() || 'Allied Elite Financial'; await save('Settings saved'); };
   $('#d-export').onclick = () => {
-    const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ ...state.data, business: state.business }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `aef-report-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   };
   $('#d-import').onchange = async e => {
@@ -401,9 +410,14 @@ function viewManage(el) {
     try {
       const parsed = JSON.parse(await file.text());
       if (!Array.isArray(parsed.agents) || !Array.isArray(parsed.managers)) throw new Error('File must contain agents and managers arrays');
-      if (!confirm('Replace all current data with this file?')) return;
-      state.data = parsed; await save('Data imported');
+      const biz = parsed.business && Array.isArray(parsed.business.months) ? parsed.business : null;
+      const { agents: curA, managers: curM } = state.data;
+      if (!confirm(`This REPLACES everything now in the portal:\n\nNow: ${curA.length} agents, ${curM.length} sales managers\nFile: ${parsed.agents.length} agents, ${parsed.managers.length} sales managers${biz ? `, ${biz.months.length} months of business figures` : ''}\n\nDownload a backup first if you have entered real data. Continue?`)) return;
+      if (biz) state.business = await api('/api/business', { method: 'PUT', body: JSON.stringify(biz) });
+      state.data = { settings: parsed.settings || state.data.settings, agents: parsed.agents, managers: parsed.managers };
+      await save('Data imported');
     } catch (err) { alert('Import failed: ' + err.message); }
+    finally { e.target.value = ''; }
   };
   $('#d-clear').onclick = async () => {
     if (!confirm('Delete ALL agents and sales managers? (Download a backup first if unsure.)')) return;
@@ -511,7 +525,8 @@ function editAgent(id) {
       <label>Title<input name="title" value="${esc(a.title)}"></label>
       <label>Website URL<input name="websiteUrl" placeholder="https://…" value="${esc(a.websiteUrl)}"></label>
       <label>Launch date<input type="date" name="launchDate" value="${esc(a.launchDate)}"></label>
-      <label>Status<select name="status"><option value="active" ${a.status === 'active' ? 'selected' : ''}>Active</option><option value="inactive" ${a.status !== 'active' ? 'selected' : ''}>Inactive</option></select></label>
+      <label>Status<select name="status">${statusOptions(a.status)}</select></label>
+      <label>Stage note (client can see this)<input name="stage" placeholder="e.g. Awaiting advisor approval" value="${esc(a.stage)}"></label>
     </div>
     <div class="section-title"><h3>Social accounts managed</h3><button type="button" class="btn btn-sm" id="add-social">+ Add account</button></div>
     <div class="table-wrap"><table class="sub-table"><thead><tr><th>Platform</th><th>Handle</th><th>Profile URL</th><th>Followers</th><th></th></tr></thead><tbody id="socials">${(a.socials || []).map(socialRow).join('')}</tbody></table></div>
@@ -527,7 +542,7 @@ function editAgent(id) {
       await save('Agent deleted'); return false;
     }
     const f = modalForm;
-    Object.assign(a, { name: f.name.value.trim(), title: f.title.value.trim(), websiteUrl: f.websiteUrl.value.trim(), launchDate: f.launchDate.value, status: f.status.value });
+    Object.assign(a, { name: f.name.value.trim(), title: f.title.value.trim(), websiteUrl: f.websiteUrl.value.trim(), launchDate: f.launchDate.value, status: f.status.value, stage: f.stage.value.trim() });
     a.socials = [...$('#socials').querySelectorAll('tr')].map(tr => ({ platform: tr.querySelector('[name=platform]').value, handle: tr.querySelector('[name=handle]').value.trim(), url: tr.querySelector('[name=url]').value.trim(), followers: num(tr.querySelector('[name=followers]').value) }));
     a.monthly = readMonthly($('#months'), AGENT_FIELDS);
     if (!existing) state.data.agents.push(a);
@@ -548,7 +563,7 @@ function editManager(id) {
       <label>Page URL<input name="pageUrl" placeholder="https://…" value="${esc(x.pageUrl)}"></label>
       <label>Launch date<input type="date" name="launchDate" value="${esc(x.launchDate)}"></label>
       <label>Agents managed<input type="number" min="0" name="agentsManaged" value="${esc(num(x.agentsManaged))}"></label>
-      <label>Status<select name="status"><option value="active" ${x.status === 'active' ? 'selected' : ''}>Active</option><option value="inactive" ${x.status !== 'active' ? 'selected' : ''}>Inactive</option></select></label>
+      <label>Status<select name="status">${statusOptions(x.status)}</select></label>
     </div>
     <div class="section-title"><h3>Monthly analytics</h3><button type="button" class="btn btn-sm" id="add-month">+ Add month</button></div>
     <div class="table-wrap"><table class="sub-table"><thead><tr><th>Month</th><th>Visitors</th><th>Page views</th><th>Leads</th><th></th></tr></thead><tbody id="months">${monthlyRows(x.monthly, MGR_FIELDS)}</tbody></table></div>

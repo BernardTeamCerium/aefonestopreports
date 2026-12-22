@@ -3,3 +3,4 @@ public/vendor/
 data/local/
 .netlify/
 .env
+data/private/
