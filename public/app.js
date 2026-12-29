@@ -1,7 +1,7 @@
 'use strict';
 
 /* ---------------- state ---------------- */
-const state = { user: null, data: null, business: null, businessMonth: null, month: null, charts: [], websiteFilter: 'all', analyticsAgent: null };
+const state = { user: null, data: null, business: null, businessMonth: null, advisorMonth: null, month: null, charts: [], websiteFilter: 'all', analyticsAgent: null };
 const PLATFORMS = ['Facebook', 'Instagram', 'LinkedIn', 'TikTok', 'YouTube', 'X (Twitter)', 'Google Business', 'Pinterest', 'Threads'];
 const COLORS = ['#161616', '#ff5500', '#f5a300', '#7a7a7a', '#c43c00', '#2f80ed', '#1f9d55', '#9b51e0'];
 
@@ -81,7 +81,7 @@ $('#login-form').addEventListener('submit', async e => {
 });
 $('#logout-btn').addEventListener('click', async () => {
   await api('/api/logout', { method: 'POST' }).catch(() => {});
-  state.user = null; state.data = null; state.business = null; state.businessMonth = null;
+  state.user = null; state.data = null; state.business = null; state.businessMonth = null; state.advisorMonth = null;
   destroyCharts();
   showLogin();
 });
@@ -108,13 +108,14 @@ function refreshMonths() {
 $('#month-select').addEventListener('change', e => { state.month = e.target.value; route(); });
 
 /* ---------------- routing ---------------- */
-const views = { business: el => viewBusiness(el), summary: viewSummary, websites: viewWebsites, socials: viewSocials, analytics: viewAnalytics, managers: viewManagers, manage: viewManage };
+const views = { business: el => viewBusiness(el), advisors: el => viewAdvisors(el), summary: viewSummary, websites: viewWebsites, socials: viewSocials, analytics: viewAnalytics, managers: viewManagers, manage: viewManage };
 window.addEventListener('hashchange', route);
 function route() {
   if (!state.data) return;
   let tab = (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
   if (!views[tab] || (['manage', 'business'].includes(tab) && !isAdmin())) tab = 'summary';
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
+  $('.month-pick').hidden = tab === 'advisors' || tab === 'business'; // these pages have their own month menu
   destroyCharts();
   views[tab]($('#main'));
 }
@@ -474,7 +475,7 @@ function monthlyRows(monthly, fields) {
   return months.map(m => monthlyRow(m, monthly[m], fields)).join('');
 }
 function monthlyRow(m, vals, fields) {
-  return `<tr><td><input type="month" name="mm" value="${esc(m)}" required></td>${fields.map(f => `<td><input type="number" min="0" name="${f}" value="${esc(num((vals || {})[f]))}"></td>`).join('')}<td><button type="button" class="btn btn-sm btn-danger" data-rm>✕</button></td></tr>`;
+  return `<tr><td><input type="month" name="mm" value="${esc(m)}" required></td>${fields.map(f => `<td><input type="number" min="0" name="${f}" value="${esc((vals || {})[f])}"></td>`).join('')}<td><button type="button" class="btn btn-sm btn-danger" data-rm>✕</button></td></tr>`;
 }
 function socialRow(s = {}) {
   return `<tr><td><select name="platform">${PLATFORMS.map(p => `<option ${p === s.platform ? 'selected' : ''}>${p}</option>`).join('')}${s.platform && !PLATFORMS.includes(s.platform) ? `<option selected>${esc(s.platform)}</option>` : ''}</select></td>
@@ -487,7 +488,7 @@ function readMonthly(tbody, fields) {
     const m = tr.querySelector('[name=mm]').value;
     if (!m) return;
     out[m] = {};
-    fields.forEach(f => { out[m][f] = num(tr.querySelector(`[name=${f}]`).value); });
+    fields.forEach(f => { const v = tr.querySelector(`[name=${f}]`).value; if (v !== '') out[m][f] = num(v); });
   });
   return out;
 }
@@ -512,7 +513,7 @@ function openModal(html, onSubmit) {
   modal.showModal();
 }
 
-const AGENT_FIELDS = ['posts', 'visitors', 'pageViews', 'leads'];
+const AGENT_FIELDS = ['posts', 'reach', 'engagement', 'visitors', 'pageViews', 'leads'];
 const MGR_FIELDS = ['visitors', 'pageViews', 'leads'];
 
 function editAgent(id) {
@@ -531,7 +532,7 @@ function editAgent(id) {
     <div class="section-title"><h3>Social accounts managed</h3><button type="button" class="btn btn-sm" id="add-social">+ Add account</button></div>
     <div class="table-wrap"><table class="sub-table"><thead><tr><th>Platform</th><th>Handle</th><th>Profile URL</th><th>Followers</th><th></th></tr></thead><tbody id="socials">${(a.socials || []).map(socialRow).join('')}</tbody></table></div>
     <div class="section-title"><h3>Monthly posts & analytics</h3><button type="button" class="btn btn-sm" id="add-month">+ Add month</button></div>
-    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Month</th><th>Posts</th><th>Visitors</th><th>Page views</th><th>Leads</th><th></th></tr></thead><tbody id="months">${monthlyRows(a.monthly, AGENT_FIELDS)}</tbody></table></div>
+    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Month</th><th>Posts</th><th>Reach</th><th>Engagement</th><th>Visitors</th><th>Page views</th><th>Leads</th><th></th></tr></thead><tbody id="months">${monthlyRows(a.monthly, AGENT_FIELDS)}</tbody></table></div>
     <div class="modal-actions">
       ${existing ? '<button class="btn btn-danger" value="delete" formnovalidate style="margin-right:auto">Delete agent</button>' : ''}
       <button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save</button>
@@ -589,18 +590,23 @@ function editManager(id) {
 function quickEntry(m) {
   const agents = [...state.data.agents].sort((a, b) => a.name.localeCompare(b.name));
   const mgrs = [...state.data.managers].sort((a, b) => a.name.localeCompare(b.name));
-  const cell = (ent, f) => `<td><input type="number" min="0" data-id="${esc(ent.id)}" data-f="${f}" value="${esc(mstat(ent, m, f))}"></td>`;
+  const cell = (ent, f) => `<td><input type="number" min="0" data-id="${esc(ent.id)}" data-f="${f}" value="${esc(((ent.monthly || {})[m] || {})[f])}"></td>`;
   openModal(`
     <h2>Monthly entry · ${monthLabel(m)}</h2>
+    <p class="muted">Leave a box empty if you don't have the number. Only type 0 if it really was zero.</p>
     <h3>Agents</h3>
-    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Agent</th><th>Posts</th><th>Visitors</th><th>Page views</th><th>Leads</th></tr></thead>
-      <tbody>${agents.map(a => `<tr><td>${esc(a.name)}</td>${AGENT_FIELDS.map(f => cell(a, f)).join('')}</tr>`).join('') || '<tr><td colspan="5" class="empty">No agents</td></tr>'}</tbody></table></div>
+    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Agent</th><th>Posts</th><th>Reach</th><th>Engagement</th><th>Visitors</th><th>Page views</th><th>Leads</th></tr></thead>
+      <tbody>${agents.map(a => `<tr><td>${esc(a.name)}</td>${AGENT_FIELDS.map(f => cell(a, f)).join('')}</tr>`).join('') || '<tr><td colspan="7" class="empty">No agents</td></tr>'}</tbody></table></div>
     <h3 style="margin-top:1rem">Sales managers</h3>
     <div class="table-wrap"><table class="sub-table"><thead><tr><th>Sales manager</th><th>Visitors</th><th>Page views</th><th>Leads</th></tr></thead>
       <tbody>${mgrs.map(x => `<tr><td>${esc(x.name)}</td>${MGR_FIELDS.map(f => cell(x, f)).join('')}</tr>`).join('') || '<tr><td colspan="4" class="empty">No sales managers</td></tr>'}</tbody></table></div>
     <div class="modal-actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save month</button></div>`, async () => {
     modalForm.querySelectorAll('input[data-id]').forEach(inp => {
       const ent = state.data.agents.find(a => a.id === inp.dataset.id) || state.data.managers.find(a => a.id === inp.dataset.id);
+      if (inp.value === '') { // left blank means not known, so nothing is stored
+        if (ent.monthly && ent.monthly[m]) delete ent.monthly[m][inp.dataset.f];
+        return;
+      }
       ent.monthly = ent.monthly || {};
       ent.monthly[m] = ent.monthly[m] || {};
       ent.monthly[m][inp.dataset.f] = num(inp.value);
