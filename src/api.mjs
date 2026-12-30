@@ -100,6 +100,25 @@ function cleanBusiness(b) {
   return { asOf: text(b.asOf, 40), months: [...byMonth.values()].sort((x, y) => x.month.localeCompare(y.month)) };
 }
 
+/* ---------- finances (admin only, stored apart from client-visible data) ---------- */
+const FIN_TYPES = ['income', 'expense', 'payout'], FIN_STATUS = ['paid', 'check', 'open'];
+function cleanFinance(b) {
+  if (!b || !Array.isArray(b.entries)) return null;
+  const ids = new Set();
+  const entries = [];
+  for (const e of b.entries) {
+    if (!e || !e.id || ids.has(String(e.id)) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(e.month) || !FIN_TYPES.includes(e.type) || !FIN_STATUS.includes(e.status)) return null;
+    ids.add(String(e.id));
+    entries.push({
+      id: text(e.id, 60), month: e.month, type: e.type, status: e.status, amount: optNum(e.amount),
+      party: text(e.party, 120), what: text(e.what, 500), category: text(e.category, 60),
+      paidDate: /^\d{4}-\d{2}-\d{2}$/.test(e.paidDate) ? e.paidDate : '', link: text(e.link, 1000), noSplit: Boolean(e.noSplit),
+    });
+  }
+  const partners = (Array.isArray(b.partners) ? b.partners : []).filter(p => p && p.name).map(p => ({ name: text(p.name, 80), share: optNum(p.share) || 0 }));
+  return { note: text(b.note, 1000), partners, entries };
+}
+
 /* ---------- simple per-instance login throttle ---------- */
 const attempts = new Map();
 function throttled(ip) {
@@ -164,6 +183,17 @@ export async function handle(request, { store, env, ip = 'local' }) {
         const clean = cleanBusiness(await body());
         if (!clean) return json({ error: 'Expected { months: [{ month: "YYYY-MM", ... }] } with no repeated months' }, 400);
         await store.set('business', clean);
+        return json(clean);
+      }
+    }
+
+    if (route === 'finance') {
+      if (!isAdmin) return adminOnly();
+      if (method === 'GET') return json((await store.get('finance')) || { note: '', partners: [], entries: [] });
+      if (method === 'PUT') {
+        const clean = cleanFinance(await body());
+        if (!clean) return json({ error: 'Every finance line needs its own id, a month (YYYY-MM), a type and a status' }, 400);
+        await store.set('finance', clean);
         return json(clean);
       }
     }

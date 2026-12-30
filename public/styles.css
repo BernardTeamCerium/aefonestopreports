@@ -142,6 +142,11 @@ button.badge { border: 0; cursor: pointer; font-family: inherit; }
 .work li:last-child { border-bottom: 0; }
 .work .muted, .work .error { font-size: .8rem; }
 .work .badge { flex: none; }
+.work li > div { min-width: 0; overflow-wrap: anywhere; }
+.asked { font-size: .8rem; font-weight: 700; color: var(--ok); }
+.notice { background: #e4effc; color: #1d4f91; border-radius: var(--radius); padding: .75rem 1rem; margin-bottom: 1.25rem; }
+label.check { display: flex; align-items: center; gap: .5rem; }
+label.check input { width: auto; margin: 0; }
 .up { color: var(--ok); font-weight: 700; }
 .down { color: var(--off); font-weight: 700; }
 details { border-top: 1px solid var(--line); padding: .6rem 0; }

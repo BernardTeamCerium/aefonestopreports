@@ -1,7 +1,7 @@
 'use strict';
 
 /* ---------------- state ---------------- */
-const state = { user: null, data: null, business: null, businessMonth: null, advisorMonth: null, month: null, charts: [], websiteFilter: 'all', analyticsAgent: null };
+const state = { user: null, data: null, business: null, businessMonth: null, finance: null, financeMonth: 'all', financeMode: 'all', advisorMonth: null, month: null, charts: [], websiteFilter: 'all', analyticsAgent: null };
 const PLATFORMS = ['Facebook', 'Instagram', 'LinkedIn', 'TikTok', 'YouTube', 'X (Twitter)', 'Google Business', 'Pinterest', 'Threads'];
 const COLORS = ['#161616', '#ff5500', '#f5a300', '#7a7a7a', '#c43c00', '#2f80ed', '#1f9d55', '#9b51e0'];
 
@@ -81,7 +81,7 @@ $('#login-form').addEventListener('submit', async e => {
 });
 $('#logout-btn').addEventListener('click', async () => {
   await api('/api/logout', { method: 'POST' }).catch(() => {});
-  state.user = null; state.data = null; state.business = null; state.businessMonth = null; state.advisorMonth = null;
+  state.user = null; state.data = null; state.business = null; state.businessMonth = null; state.finance = null; state.financeMonth = 'all'; state.financeMode = 'all'; state.advisorMonth = null;
   destroyCharts();
   showLogin();
 });
@@ -90,6 +90,7 @@ async function enterApp(user) {
   state.user = user;
   state.data = await api('/api/data');
   state.business = isAdmin() ? await api('/api/business') : null;
+  state.finance = isAdmin() ? await api('/api/finance') : null;
   document.body.classList.toggle('is-admin', isAdmin());
   $('#user-chip').textContent = isAdmin() ? `${user.name} · Admin` : '';
   $('#user-chip').hidden = !isAdmin();
@@ -108,14 +109,14 @@ function refreshMonths() {
 $('#month-select').addEventListener('change', e => { state.month = e.target.value; route(); });
 
 /* ---------------- routing ---------------- */
-const views = { business: el => viewBusiness(el), advisors: el => viewAdvisors(el), summary: viewSummary, websites: viewWebsites, socials: viewSocials, analytics: viewAnalytics, managers: viewManagers, manage: viewManage };
+const views = { business: el => viewBusiness(el), finance: el => viewFinance(el), advisors: el => viewAdvisors(el), summary: viewSummary, websites: viewWebsites, socials: viewSocials, analytics: viewAnalytics, managers: viewManagers, manage: viewManage };
 window.addEventListener('hashchange', route);
 function route() {
   if (!state.data) return;
   let tab = (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
-  if (!views[tab] || (['manage', 'business'].includes(tab) && !isAdmin())) tab = 'summary';
+  if (!views[tab] || (['manage', 'business', 'finance'].includes(tab) && !isAdmin())) tab = 'summary';
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
-  $('.month-pick').hidden = tab === 'advisors' || tab === 'business'; // these pages have their own month menu
+  $('.month-pick').hidden = ['advisors', 'business', 'finance'].includes(tab); // these pages have their own month menu
   destroyCharts();
   views[tab]($('#main'));
 }
@@ -403,7 +404,7 @@ function viewManage(el) {
   $('#qe-open').onclick = () => { const v = $('#qe-month').value; if (v) quickEntry(v); };
   $('#s-save').onclick = async () => { state.data.settings.clientName = $('#s-client').value.trim() || 'Allied Elite Financial'; await save('Settings saved'); };
   $('#d-export').onclick = () => {
-    const blob = new Blob([JSON.stringify({ ...state.data, business: state.business }, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ ...state.data, business: state.business, finance: state.finance }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `aef-report-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   };
   $('#d-import').onchange = async e => {
@@ -412,8 +413,10 @@ function viewManage(el) {
       const parsed = JSON.parse(await file.text());
       if (!Array.isArray(parsed.agents) || !Array.isArray(parsed.managers)) throw new Error('File must contain agents and managers arrays');
       const biz = parsed.business && Array.isArray(parsed.business.months) ? parsed.business : null;
+      const fin = parsed.finance && Array.isArray(parsed.finance.entries) ? parsed.finance : null;
       const { agents: curA, managers: curM } = state.data;
-      if (!confirm(`This REPLACES everything now in the portal:\n\nNow: ${curA.length} agents, ${curM.length} sales managers\nFile: ${parsed.agents.length} agents, ${parsed.managers.length} sales managers${biz ? `, ${biz.months.length} months of business figures` : ''}\n\nDownload a backup first if you have entered real data. Continue?`)) return;
+      if (!confirm(`This REPLACES everything now in the portal:\n\nNow: ${curA.length} agents, ${curM.length} sales managers\nFile: ${parsed.agents.length} agents, ${parsed.managers.length} sales managers${biz ? `, ${biz.months.length} months of business figures` : ''}${fin ? `, ${fin.entries.length} finance lines (now: ${state.finance.entries.length})` : ''}\n\nDownload a backup first if you have entered real data. Continue?`)) return;
+      if (fin) state.finance = await api('/api/finance', { method: 'PUT', body: JSON.stringify(fin) });
       if (biz) state.business = await api('/api/business', { method: 'PUT', body: JSON.stringify(biz) });
       state.data = { settings: parsed.settings || state.data.settings, agents: parsed.agents, managers: parsed.managers };
       await save('Data imported');

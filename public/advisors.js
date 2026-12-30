@@ -4,7 +4,8 @@
    Everything here is visible to the client. Uses helpers from app.js at call time.
 
    Extra fields kept on each agent / manager (all optional):
-     work:     [{ month: 'YYYY-MM', area, text, status }]
+     work:     [{ month: 'YYYY-MM', area, text, status, requested }]   requested = the advisor asked for it
+     videos:   [{ title, url, date: 'YYYY-MM-DD' or '' }]
      rankings: [{ keyword, month: 'YYYY-MM', position }]
      schedule: [{ date: 'YYYY-MM-DD' or '', area, text, done }] */
 
@@ -101,16 +102,16 @@ function advisorPage(el, p, months) {
     const cur = entered(x, m, key), was = prev ? entered(x, prev, key) : null;
     return kpi(label, orDash(cur), cur !== null && was !== null ? delta(cur, was) : '', cls);
   };
-  const work = workIn(x, m), next = upcoming(x), late = isAdmin() ? overdue(x) : [], ranks = latestRankings(x);
+  const work = workIn(x, m), next = upcoming(x), late = isAdmin() ? overdue(x) : [], ranks = latestRankings(x), videos = x.videos || [];
   const statMonths = Object.keys(x.monthly || {}).sort();
   const has = key => statMonths.some(mm => entered(x, mm, key) !== null);
   const older = [...new Set((x.work || []).map(w => w.month))].filter(mm => mm !== m).sort().reverse();
-  const workList = list => `<ul class="work">${WORK_AREAS.concat([...new Set(list.map(w => w.area))].filter(a => !WORK_AREAS.includes(a))).flatMap(area => list.filter(w => w.area === area)).map(w => `<li><div><span class="muted">${esc(w.area)}</span><br>${esc(w.text)}</div>${workBadge(w.status)}</li>`).join('')}</ul>`;
+  const workList = list => `<ul class="work">${WORK_AREAS.concat([...new Set(list.map(w => w.area))].filter(a => !WORK_AREAS.includes(a))).flatMap(area => list.filter(w => w.area === area)).map(w => `<li><div><span class="muted">${esc(w.area)}</span><br>${esc(w.text)}${w.requested ? '<br><span class="asked">Requested by advisor</span>' : ''}</div>${workBadge(w.status)}</li>`).join('')}</ul>`;
   el.innerHTML = `
     <p style="margin-top:0"><a href="#/advisors">← All advisors</a></p>
     <div class="page-head"><div><h2>${esc(x.name)}</h2><p class="muted">${esc(p.role)} · ${linkOrText(p.url)}</p><p style="margin-top:.4rem">${statusBadge(x.status)} <span class="stage">${esc(x.stage)}</span></p></div>
       <div class="toolbar">${advisorMonthPicker(months)}<button class="btn" id="adv-print">Print / PDF</button>
-      ${isAdmin() ? '<button class="btn" id="adv-stats">Edit site & stats</button><button class="btn btn-primary" id="adv-plan">Edit work, rankings & schedule</button>' : ''}</div></div>
+      ${isAdmin() ? '<button class="btn" id="adv-stats">Edit site & stats</button><button class="btn btn-primary" id="adv-plan">Edit work, videos & schedule</button>' : ''}</div></div>
     <h3>Traffic${manager ? '' : ' and engagement'} · ${monthLabel(m)}</h3>
     <div class="kpis">
       ${stat('Website visitors', 'visitors')}${stat('Page views', 'pageViews')}${stat('Leads', 'leads')}
@@ -122,6 +123,7 @@ function advisorPage(el, p, months) {
       <div class="card"><h3>Upcoming schedule</h3>
         ${late.length ? `<ul class="work">${late.map(s => `<li><div><span class="error">Past due · ${dayLabel(s.date)}</span><br>${esc(s.text)}</div></li>`).join('')}</ul>` : ''}
         ${next.length ? `<ul class="work">${next.map(s => `<li><div><span class="muted">${dayLabel(s.date)} · ${esc(s.area)}</span><br>${esc(s.text)}</div></li>`).join('')}</ul>` : '<p class="muted">Nothing scheduled yet.</p>'}</div>
+      ${videos.length || isAdmin() ? `<div class="card"><h3>Videos</h3>${videos.length ? `<ul class="work">${videos.map(v => `<li><div>${linkOrText(v.url, v.title)}${v.date ? `<br><span class="muted">${dayLabel(v.date)}</span>` : ''}</div></li>`).join('')}</ul>` : '<p class="muted">No video links yet. Add Dropbox links with the edit button above.</p>'}</div>` : ''}
       <div class="card"><h3>Google rankings</h3>${ranks.length ? `<div class="table-wrap"><table><thead><tr><th>Search term</th><th class="num">Position</th><th class="num">Change</th><th>Checked</th></tr></thead><tbody>${ranks.map(r => `<tr><td>${esc(r.keyword)}</td><td class="num">#${fmt(r.position)}</td><td class="num">${r.change === null ? '—' : r.change > 0 ? `<span class="up">▲ ${r.change}</span>` : r.change < 0 ? `<span class="down">▼ ${-r.change}</span>` : 'No change'}</td><td>${monthLabel(r.month, true)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No rankings entered yet.</p>'}</div>
       ${manager ? '' : `<div class="card"><h3>Social accounts</h3>${(x.socials || []).length ? `<div class="table-wrap"><table><thead><tr><th>Platform</th><th class="num">Followers</th></tr></thead><tbody>${x.socials.map(s => `<tr><td>${linkOrText(s.url, s.platform)}</td><td class="num">${num(s.followers) ? fmt(s.followers) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No social accounts managed yet.</p>'}</div>`}
       ${has('visitors') ? '<div class="card"><h3>Visitors by month</h3><div class="chart-box"><canvas id="c-adv-traffic"></canvas></div></div>' : ''}
@@ -143,7 +145,8 @@ const optionsFor = (list, cur) => (cur && !list.includes(cur) ? [...list, cur] :
 const workStatusOptions = cur => Object.entries(WORK_STATUS).map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('');
 const rmCell = '<td><button type="button" class="btn btn-sm btn-danger" data-rm aria-label="Remove row">✕</button></td>';
 const planRows = {
-  work: w => `<tr><td><input type="month" name="month" value="${esc(w.month)}" required></td><td><select name="area">${optionsFor(WORK_AREAS, w.area)}</select></td><td><input name="text" value="${esc(w.text)}" required style="min-width:220px"></td><td><select name="status">${workStatusOptions(w.status || 'doing')}</select></td>${rmCell}</tr>`,
+  work: w => `<tr><td><input type="month" name="month" value="${esc(w.month)}" required></td><td><select name="area">${optionsFor(WORK_AREAS, w.area)}</select></td><td><input name="text" value="${esc(w.text)}" required style="min-width:220px"></td><td><select name="status">${workStatusOptions(w.status || 'doing')}</select></td><td><input type="checkbox" name="requested" aria-label="Advisor asked for this" ${w.requested ? 'checked' : ''}></td>${rmCell}</tr>`,
+  videos: v => `<tr><td><input name="title" value="${esc(v.title)}" placeholder="e.g. 60 second promo" required style="min-width:180px"></td><td><input type="url" name="url" value="${esc(v.url)}" placeholder="https://www.dropbox.com/…" pattern="https?://.*" required style="min-width:260px"></td><td><input type="date" name="date" value="${esc(v.date)}"></td>${rmCell}</tr>`,
   rankings: r => `<tr><td><input name="keyword" value="${esc(r.keyword)}" placeholder="e.g. retirement planning tampa" required style="min-width:220px"></td><td><input type="month" name="month" value="${esc(r.month)}" required></td><td><input type="number" min="1" name="position" value="${esc(r.position)}" required style="width:90px"></td>${rmCell}</tr>`,
   schedule: s => `<tr><td><input type="date" name="date" value="${esc(s.date)}"></td><td><select name="area">${optionsFor(WORK_AREAS, s.area)}</select></td><td><input name="text" value="${esc(s.text)}" required style="min-width:220px"></td><td><input type="checkbox" name="done" aria-label="Done" ${s.done ? 'checked' : ''}></td>${rmCell}</tr>`,
 };
@@ -152,17 +155,19 @@ function editPlan(x) {
   const section = (key, title, heads, rows) => `<div class="section-title"><h3>${title}</h3><button type="button" class="btn btn-sm" data-add="${key}">+ Add</button></div>
     <div class="table-wrap"><table class="sub-table"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}<th></th></tr></thead><tbody id="plan-${key}">${rows.map(planRows[key]).join('')}</tbody></table></div>`;
   openModal(`<h2>${esc(x.name)}</h2><p class="muted">The client can see everything entered here.</p>
-    ${section('work', 'Work by month', ['Month', 'Area', 'What', 'Status'], [...(x.work || [])].sort((a, b) => b.month.localeCompare(a.month)))}
+    ${section('work', 'Work by month', ['Month', 'Area', 'What', 'Status', 'Advisor asked'], [...(x.work || [])].sort((a, b) => b.month.localeCompare(a.month)))}
+    ${section('videos', 'Videos', ['Title', 'Dropbox link', 'Date (optional)'], x.videos || [])}
     ${section('rankings', 'Google rankings', ['Search term', 'Month', 'Position'], [...(x.rankings || [])].sort((a, b) => b.month.localeCompare(a.month)))}
     ${section('schedule', 'Upcoming schedule', ['Date (optional)', 'Area', 'What', 'Done'], [...(x.schedule || [])].sort(byDate))}
     <div class="modal-actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save</button></div>`, async () => {
     const read = (key, fn) => [...modalForm.querySelectorAll(`#plan-${key} tr`)].map(tr => fn(n => tr.querySelector(`[name=${n}]`)));
-    x.work = read('work', f => ({ month: f('month').value, area: f('area').value, text: f('text').value.trim(), status: f('status').value }));
+    x.work = read('work', f => ({ month: f('month').value, area: f('area').value, text: f('text').value.trim(), status: f('status').value, requested: f('requested').checked }));
+    x.videos = read('videos', f => ({ title: f('title').value.trim(), url: f('url').value.trim(), date: f('date').value }));
     x.rankings = read('rankings', f => ({ keyword: f('keyword').value.trim(), month: f('month').value, position: num(f('position').value) }));
     x.schedule = read('schedule', f => ({ date: f('date').value, area: f('area').value, text: f('text').value.trim(), done: f('done').checked }));
     await save(`${x.name} updated`);
   });
-  const blank = { work: { month: m }, rankings: { month: m }, schedule: {} };
+  const blank = { work: { month: m }, videos: {}, rankings: { month: m }, schedule: {} };
   modalForm.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => $(`#plan-${b.dataset.add}`).insertAdjacentHTML('afterbegin', planRows[b.dataset.add](blank[b.dataset.add])); });
 }
 
