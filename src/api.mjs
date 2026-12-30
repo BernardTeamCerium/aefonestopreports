@@ -81,7 +81,7 @@ async function getData(store) {
 // What the client login may see: communication lines only when an admin marked them as shared.
 const clientView = db => {
   const strip = x => ({ ...x, comms: (Array.isArray(x.comms) ? x.comms : []).filter(c => c && c.shared === true).map(({ open, ...c }) => c) });
-  return { ...db, agents: db.agents.map(strip), managers: (db.managers || []).map(strip) };
+  return { ...db, agents: db.agents.map(strip), managers: (db.managers || []).map(strip), ...(db.company ? { company: strip(db.company) } : {}) };
 };
 
 /* ---------- business overview (admin only, stored apart from client-visible data) ---------- */
@@ -180,7 +180,9 @@ export async function handle(request, { store, env, ip = 'local' }) {
       if (!isAdmin) return adminOnly();
       const b = await body();
       if (!b || !Array.isArray(b.agents) || !Array.isArray(b.managers)) return json({ error: 'Expected { settings, agents: [], managers: [] }' }, 400);
-      const db = { settings: { ...emptySettings(), ...(b.settings || {}) }, agents: b.agents, managers: b.managers };
+      // A page opened before the company section existed sends no company: keep the stored one. null clears it.
+      const company = b.company === undefined ? (await getData(store)).company : b.company;
+      const db = { settings: { ...emptySettings(), ...(b.settings || {}) }, agents: b.agents, managers: b.managers, ...(company && typeof company === 'object' && !Array.isArray(company) ? { company } : {}) };
       await store.set('db', db);
       return json(db);
     }

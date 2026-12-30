@@ -119,21 +119,22 @@ async function enterApp(user) {
 
 function refreshMonths() {
   const months = allMonths();
-  if (!state.month || !months.includes(state.month)) state.month = months[months.length - 1] || null;
+  // Open on the newest month that has visitor counts; they arrive after the month ends.
+  if (!state.month || !months.includes(state.month)) state.month = months.filter(m => known([...state.data.agents, ...state.data.managers], m, 'visitors') !== null).pop() || months[months.length - 1] || null;
   $('#month-select').innerHTML = months.slice().reverse().map(m => `<option value="${m}" ${m === state.month ? 'selected' : ''}>${monthLabel(m)}</option>`).join('') || '<option>No data yet</option>';
-  $('#client-name').textContent = state.data.settings.clientName || 'Allied Elite Financial';
+  $('#client-name').textContent = $('#nav-company').textContent = state.data.settings.clientName || 'Allied Elite Financial';
 }
 $('#month-select').addEventListener('change', e => { state.month = e.target.value; route(); });
 
 /* ---------------- routing ---------------- */
-const views = { business: el => viewBusiness(el), finance: el => viewFinance(el), advisors: el => viewAdvisors(el), summary: viewSummary, websites: viewWebsites, socials: viewSocials, analytics: viewAnalytics, managers: viewManagers, manage: viewManage };
+const views = { business: el => viewBusiness(el), finance: el => viewFinance(el), advisors: el => viewAdvisors(el), company: el => viewCompany(el), summary: viewSummary, websites: viewWebsites, socials: viewSocials, analytics: viewAnalytics, managers: viewManagers, manage: viewManage };
 window.addEventListener('hashchange', route);
 function route() {
   if (!state.data) return;
   let tab = (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
   if (!views[tab] || (['manage', 'business', 'finance'].includes(tab) && !isAdmin())) tab = 'summary';
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
-  $('.month-pick').hidden = ['advisors', 'business', 'finance'].includes(tab); // these pages have their own month menu
+  $('.month-pick').hidden = ['advisors', 'company', 'business', 'finance'].includes(tab); // these pages have their own month menu
   destroyCharts();
   views[tab]($('#main'));
 }
@@ -438,14 +439,14 @@ function viewManage(el) {
       if (!confirm(`This REPLACES everything now in the portal:\n\nNow: ${curA.length} agents, ${curM.length} sales managers\nFile: ${parsed.agents.length} agents, ${parsed.managers.length} sales managers${biz ? `, ${biz.months.length} months of business figures` : ''}${fin ? `, ${fin.entries.length} finance lines (now: ${state.finance.entries.length})` : ''}\n\nDownload a backup first if you have entered real data. Continue?`)) return;
       if (fin) state.finance = await api('/api/finance', { method: 'PUT', body: JSON.stringify(fin) });
       if (biz) state.business = await api('/api/business', { method: 'PUT', body: JSON.stringify(biz) });
-      state.data = { settings: parsed.settings || state.data.settings, agents: parsed.agents, managers: parsed.managers };
+      state.data = { settings: parsed.settings || state.data.settings, agents: parsed.agents, managers: parsed.managers, company: parsed.company || state.data.company };
       await save('Data imported');
     } catch (err) { alert('Import failed: ' + err.message); }
     finally { e.target.value = ''; }
   };
   $('#d-clear').onclick = async () => {
     if (!confirm('Delete ALL agents and sales managers? (Download a backup first if unsure.)')) return;
-    state.data.agents = []; state.data.managers = []; await save('All data cleared');
+    state.data.agents = []; state.data.managers = []; state.data.company = null; await save('All data cleared');
   };
 
   api('/api/users').then(users => {
@@ -536,8 +537,10 @@ function openModal(html, onSubmit) {
   modal.showModal();
 }
 
-const AGENT_FIELDS = ['posts', 'reach', 'engagement', 'visitors', 'pageViews', 'leads'];
-const MGR_FIELDS = ['visitors', 'pageViews', 'leads'];
+const FIELD_NAMES = { posts: 'Posts', reach: 'Reach', engagement: 'Engagement', visitors: 'Visitors', pageViews: 'Page views', leads: 'Leads', siteHealth: 'Site health', aiScore: 'AI search' };
+const AGENT_FIELDS = ['posts', 'reach', 'engagement', 'visitors', 'pageViews', 'leads', 'siteHealth', 'aiScore'];
+const MGR_FIELDS = ['posts', 'visitors', 'pageViews', 'leads', 'siteHealth', 'aiScore'];
+const fieldHeads = fields => fields.map(f => `<th>${FIELD_NAMES[f]}</th>`).join('');
 
 function editAgent(id) {
   const existing = state.data.agents.find(a => a.id === id);
@@ -555,7 +558,7 @@ function editAgent(id) {
     <div class="section-title"><h3>Social accounts managed</h3><button type="button" class="btn btn-sm" id="add-social">+ Add account</button></div>
     <div class="table-wrap"><table class="sub-table"><thead><tr><th>Platform</th><th>Handle</th><th>Profile URL</th><th>Followers</th><th></th></tr></thead><tbody id="socials">${(a.socials || []).map(socialRow).join('')}</tbody></table></div>
     <div class="section-title"><h3>Monthly posts & analytics</h3><button type="button" class="btn btn-sm" id="add-month">+ Add month</button></div>
-    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Month</th><th>Posts</th><th>Reach</th><th>Engagement</th><th>Visitors</th><th>Page views</th><th>Leads</th><th></th></tr></thead><tbody id="months">${monthlyRows(a.monthly, AGENT_FIELDS)}</tbody></table></div>
+    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Month</th>${fieldHeads(AGENT_FIELDS)}<th></th></tr></thead><tbody id="months">${monthlyRows(a.monthly, AGENT_FIELDS)}</tbody></table></div>
     <div class="modal-actions">
       ${existing ? '<button class="btn btn-danger" value="delete" formnovalidate style="margin-right:auto">Delete agent</button>' : ''}
       <button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save</button>
@@ -590,7 +593,7 @@ function editManager(id) {
       <label>Status<select name="status">${statusOptions(x.status)}</select></label>
     </div>
     <div class="section-title"><h3>Monthly analytics</h3><button type="button" class="btn btn-sm" id="add-month">+ Add month</button></div>
-    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Month</th><th>Visitors</th><th>Page views</th><th>Leads</th><th></th></tr></thead><tbody id="months">${monthlyRows(x.monthly, MGR_FIELDS)}</tbody></table></div>
+    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Month</th>${fieldHeads(MGR_FIELDS)}<th></th></tr></thead><tbody id="months">${monthlyRows(x.monthly, MGR_FIELDS)}</tbody></table></div>
     <div class="modal-actions">
       ${existing ? '<button class="btn btn-danger" value="delete" formnovalidate style="margin-right:auto">Delete</button>' : ''}
       <button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save</button>
@@ -618,11 +621,11 @@ function quickEntry(m) {
     <h2>Monthly entry · ${monthLabel(m)}</h2>
     <p class="muted">Leave a box empty if you don't have the number. Only type 0 if it really was zero.</p>
     <h3>Agents</h3>
-    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Agent</th><th>Posts</th><th>Reach</th><th>Engagement</th><th>Visitors</th><th>Page views</th><th>Leads</th></tr></thead>
-      <tbody>${agents.map(a => `<tr><td>${esc(a.name)}</td>${AGENT_FIELDS.map(f => cell(a, f)).join('')}</tr>`).join('') || '<tr><td colspan="7" class="empty">No agents</td></tr>'}</tbody></table></div>
+    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Agent</th>${fieldHeads(AGENT_FIELDS)}</tr></thead>
+      <tbody>${agents.map(a => `<tr><td>${esc(a.name)}</td>${AGENT_FIELDS.map(f => cell(a, f)).join('')}</tr>`).join('') || '<tr><td colspan="9" class="empty">No agents</td></tr>'}</tbody></table></div>
     <h3 style="margin-top:1rem">Sales managers</h3>
-    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Sales manager</th><th>Visitors</th><th>Page views</th><th>Leads</th></tr></thead>
-      <tbody>${mgrs.map(x => `<tr><td>${esc(x.name)}</td>${MGR_FIELDS.map(f => cell(x, f)).join('')}</tr>`).join('') || '<tr><td colspan="4" class="empty">No sales managers</td></tr>'}</tbody></table></div>
+    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Sales manager</th>${fieldHeads(MGR_FIELDS)}</tr></thead>
+      <tbody>${mgrs.map(x => `<tr><td>${esc(x.name)}</td>${MGR_FIELDS.map(f => cell(x, f)).join('')}</tr>`).join('') || '<tr><td colspan="7" class="empty">No sales managers</td></tr>'}</tbody></table></div>
     <div class="modal-actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save month</button></div>`, async () => {
     modalForm.querySelectorAll('input[data-id]').forEach(inp => {
       const ent = state.data.agents.find(a => a.id === inp.dataset.id) || state.data.managers.find(a => a.id === inp.dataset.id);

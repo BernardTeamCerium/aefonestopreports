@@ -10,6 +10,9 @@
      schedule: [{ date: 'YYYY-MM-DD' or '', area, text, done }]
      posts:    [{ date, platform, text, url, status, reach, engagement }]
      comms:    [{ date, from: 'us' | 'advisor', channel, text, open, shared }]
+     social:   { from, to, source, published, connected, rows: [{ platform, posts, impressions, likes, comments, shares, reach }] }
+               totals for the whole period, as the posting tool reported them; empty figures are not zeros
+   state.data.company holds the client's own account in the same shape, plus monthly.googleViews.
    comms are private: the server sends the client login only the lines marked shared. */
 
 const WORK_AREAS = ['Website', 'SEO', 'Content & social', 'Google profile', 'Reviews', 'Other'];
@@ -40,8 +43,16 @@ function fromPosts(x, m, key) {
 }
 // A figure nobody has entered shows as a dash, never as zero. A typed month total wins over the post lines.
 const entered = (x, m, key) => { const v = ((x.monthly || {})[m] || {})[key]; return !blankNum(v) ? num(v) : ['posts', 'reach', 'engagement'].includes(key) ? fromPosts(x, m, key) : null; };
-// Traffic arrives with the monthly report, so a month with no count yet shows the newest earlier one, named.
-const latestVisitors = (x, m) => { const mm = Object.keys(x.monthly || {}).filter(k => k <= m && entered(x, k, 'visitors') !== null).sort().pop(); return mm ? { month: mm, value: entered(x, mm, 'visitors') } : null; };
+// Report figures arrive after the month ends, so a month with none yet shows the newest earlier one, named.
+const latestFigure = (x, m, key) => { const mm = Object.keys(x.monthly || {}).filter(k => k <= m && entered(x, k, key) !== null).sort().pop(); return mm ? { month: mm, value: entered(x, mm, key) } : null; };
+const latestVisitors = (x, m) => latestFigure(x, m, 'visitors');
+const scoreCard = (label, x, m, key) => { const s = latestFigure(x, m, key); return s ? kpi(label, fmt(s.value), `out of 100${s.month !== m ? `, ${monthLabel(s.month)}` : ''}`) : kpi(label, '—'); };
+// One post sent to several accounts is stored once per account; show it as one line that names them all.
+const mergePosts = rows => [...rows.reduce((map, p) => {
+  const k = [p.date, p.text, p.status].join('|'), g = map.get(k);
+  if (!g) map.set(k, { ...p, places: { [p.platform]: 1 } }); else { g.places[p.platform] = (g.places[p.platform] || 0) + 1; g.url = g.url || p.url; }
+  return map;
+}, new Map()).values()].map(g => ({ ...g, platform: Object.entries(g.places).map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join(', ') }));
 const orDash = v => (v === null ? '—' : fmt(v));
 const workIn = (x, m) => (x.work || []).filter(w => w.month === m);
 const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999');
@@ -85,6 +96,7 @@ function advisorList(el, months) {
   const next = all.flatMap(p => upcoming(p.x).map(s => ({ ...s, p }))).sort(byDate);
   const late = isAdmin() ? all.flatMap(p => overdue(p.x).map(s => ({ ...s, p }))).sort(byDate) : [];
   const open = isAdmin() ? all.flatMap(p => (p.x.comms || []).filter(c => c.open).map(c => ({ ...c, p }))).sort((a, b) => b.date.localeCompare(a.date)) : [];
+  const anyRank = all.some(p => (p.x.rankings || []).length);
   const scheduleRows = (list, cls = '') => list.map(s => `<tr><td class="${cls}">${dayLabel(s.date)}</td><td><a href="#/advisors/${encodeURIComponent(s.p.x.id)}">${esc(s.p.x.name)}</a></td><td>${esc(s.area)}</td><td>${esc(s.text)}</td></tr>`).join('');
   el.innerHTML = `
     <div class="page-head"><div><h2>Advisors</h2><p class="muted">Every site we manage, what we are working on, and what is coming next</p></div>
@@ -98,16 +110,16 @@ function advisorList(el, months) {
     ${open.length ? `<div class="card admin-only"><h3>Waiting on us (only admins see this list)</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>What they need</th></tr></thead><tbody>${open.map(c => `<tr><td class="nowrap">${dayLabel(c.date)}</td><td><a href="#/advisors/${encodeURIComponent(c.p.x.id)}">${esc(c.p.x.name)}</a></td><td>${esc(c.text)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     <div class="card">
       <div class="page-head" style="margin-bottom:.75rem"><h3 style="margin:0">All advisors · ${monthLabel(m)}</h3><input id="adv-search" placeholder="Search advisors…" aria-label="Search advisors" style="width:auto;margin:0;min-width:200px"></div>
-      <div class="table-wrap"><table id="adv-tbl"><thead><tr><th>Advisor</th><th>Site</th><th>Working on</th><th class="num">Visitors</th><th class="num">Posts prepared</th><th class="num">Engagement</th><th class="num">Best Google rank</th><th>Next up</th></tr></thead>
+      <div class="table-wrap"><table id="adv-tbl"><thead><tr><th>Advisor</th><th>Site</th><th>Working on</th><th class="num">Visitors</th><th class="num">Posts</th><th class="num">Impressions</th>${anyRank ? '<th class="num">Best Google rank</th>' : ''}<th class="num">Website health</th><th class="num">AI search</th><th>Next up</th></tr></thead>
       <tbody>${all.map(p => {
-        const w = workIn(p.x, m), n = upcoming(p.x)[0], r = latestRankings(p.x)[0], seen = latestVisitors(p.x, m);
+        const w = workIn(p.x, m), n = upcoming(p.x)[0], r = latestRankings(p.x)[0], seen = latestVisitors(p.x, m), pub = entered(p.x, m, 'posts');
         const last = w.length ? null : (p.x.work || []).filter(i => i.month < m).sort((a, b) => b.month.localeCompare(a.month))[0];
         return `<tr data-name="${esc(p.x.name.toLowerCase())}"><td><a href="#/advisors/${encodeURIComponent(p.x.id)}"><strong>${esc(p.x.name)}</strong></a><div class="stage">${esc(p.role)}</div></td>
           <td>${statusBadge(p.x.status)}<div class="stage">${linkOrText(p.url, (p.url || '').replace(/^https?:\/\/(www\.)?|\/$/g, ''))}</div></td>
           <td>${w.length ? `${esc(w[0].text)}${w.length > 1 ? `<div class="stage">+ ${w.length - 1} more</div>` : ''}` : last ? `<span class="muted">${esc(last.text)}</span><div class="stage">Last entry: ${monthLabel(last.month)}</div>` : '—'}</td>
-          <td class="num">${seen ? fmt(seen.value) : '—'}${seen && seen.month !== m ? `<div class="stage">${monthLabel(seen.month, true)}</div>` : ''}</td><td class="num">${fmt(inMonth(p.x.posts, m).length)}</td><td class="num">${orDash(entered(p.x, m, 'engagement'))}</td><td class="num">${r ? '#' + fmt(r.position) : '—'}</td>
+          <td class="num">${seen ? fmt(seen.value) : '—'}${seen && seen.month !== m ? `<div class="stage">${monthLabel(seen.month, true)}</div>` : ''}</td><td class="num">${pub !== null ? fmt(pub) : fmt(inMonth(p.x.posts, m).length)}<div class="stage">${pub !== null ? 'published' : inMonth(p.x.posts, m).length ? 'prepared' : ''}</div></td><td class="num">${orDash(socialSum(p.x, 'impressions'))}${socialSum(p.x, 'impressions') !== null ? `<div class="stage">${socialPeriod(p.x.social)}</div>` : ''}</td>${anyRank ? `<td class="num">${r ? '#' + fmt(r.position) : '—'}</td>` : ''}${['siteHealth', 'aiScore'].map(k => { const s = latestFigure(p.x, m, k); return `<td class="num">${s ? fmt(s.value) : '—'}</td>`; }).join('')}
           <td>${n ? `${esc(n.text)}<div class="stage">${dayLabel(n.date)}</div>` : '—'}</td></tr>`;
-      }).join('') || '<tr><td colspan="8" class="empty">No advisors yet</td></tr>'}</tbody></table></div>
+      }).join('') || '<tr><td colspan="10" class="empty">No advisors yet</td></tr>'}</tbody></table></div>
     </div>
     ${late.length ? `<div class="card admin-only"><h3>Past due (only admins see this list)</h3><div class="table-wrap"><table><tbody>${scheduleRows(late, 'error')}</tbody></table></div></div>` : ''}
     <div class="card"><h3>Upcoming schedule</h3>${next.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>Area</th><th>What</th></tr></thead><tbody>${scheduleRows(next)}</tbody></table></div>` : '<p class="muted">Nothing scheduled yet.</p>'}</div>`;
@@ -116,15 +128,67 @@ function advisorList(el, months) {
 }
 
 /* ---------- one advisor ---------- */
+const socialPeriod = s => { const [a, b] = [s.from, s.to].map(d => monthLabel(d.slice(0, 7), true)); return a === b ? a : `${a} to ${b}`; };
+const socialSum = (x, key) => sumKnown(((x.social || {}).rows || []).map(r => (blankNum(r[key]) ? null : num(r[key]))));
+function socialCard(x) {
+  const s = x.social;
+  if (!s) return '';
+  const keys = [['posts', 'Posts measured'], ['impressions', 'Impressions'], ['reach', 'People reached'], ['likes', 'Likes'], ['comments', 'Comments'], ['shares', 'Shares']];
+  const cell = v => (blankNum(v) ? '—' : fmt(num(v)));
+  return `<div class="card"><h3>Social results · ${socialPeriod(s)}</h3>
+    ${s.connected === false ? '<p class="muted">The company social accounts are not connected to our posting tool yet, so there are no results to show.</p>'
+    : (s.rows || []).length ? `<div class="table-wrap"><table><thead><tr><th>Where</th>${keys.map(([, l]) => `<th class="num">${l}</th>`).join('')}</tr></thead><tbody>${s.rows.map(r => `<tr><td>${esc(r.platform)}</td>${keys.map(([k]) => `<td class="num">${cell(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    : `<p class="muted">${esc(s.source)} published ${fmt(num(s.published))} posts but returned no results for this account.</p>`}
+    ${s.connected === false ? '' : `<p class="muted">Reported by ${esc(s.source)}, which measured only part of what was published. A dash means not reported, not zero.</p>`}</div>`;
+}
+
+/* ---------- the client's own company page ---------- */
+function viewCompany(el) {
+  const x = state.data.company || (state.data.company = { id: 'c-client', name: state.data.settings.clientName || 'Allied Elite Financial', pageUrl: '', status: 'active', monthly: {} });
+  const months = [...new Set([...advisorMonths(), ...Object.keys(x.monthly || {}), ...(x.work || []).map(w => w.month), ...(x.posts || []).map(p => p.date.slice(0, 7))])].sort();
+  if (!months.includes(state.advisorMonth)) state.advisorMonth = months.filter(m => m <= today().slice(0, 7)).pop();
+  advisorPage(el, { x, manager: true, company: true, url: x.pageUrl, role: 'Company account' }, months);
+  $('#adv-month').onchange = e => { state.advisorMonth = e.target.value; route(); };
+}
+// Everyone in the program, added up, for the company page.
+function programBlock(m) {
+  const all = people().map(p => p.x), withSocial = all.filter(x => x.social), traffic = Object.keys(Object.assign({}, ...all.map(x => x.monthly || {}))).filter(mm => mm <= m && known(all, mm, 'visitors') !== null).sort().pop();
+  const published = known(all, m, 'posts');
+  return `<h3 style="margin-top:1.5rem">All advisors together · ${monthLabel(m)}</h3>
+    <div class="kpis">
+      ${kpi('Sites live', fmt(all.filter(x => x.status === 'active').length), `of ${fmt(all.length)} advisors and managers`)}
+      ${kpi('Website visitors', orDash(traffic ? known(all, traffic, 'visitors') : null), traffic && traffic !== m ? `${monthLabel(traffic)}, latest count` : '')}
+      ${kpi('Posts published', orDash(published), 'across every account we post to')}
+      ${kpi('Leads', orDash(known(all, m, 'leads')))}
+    </div>
+    ${withSocial.length ? `<div class="card"><h3>Social posting by advisor · ${socialPeriod(withSocial[0].social)}</h3><div class="table-wrap"><table><thead><tr><th>Advisor</th><th class="num">Published</th><th class="num">Impressions</th><th class="num">Comments</th></tr></thead>
+      <tbody>${withSocial.sort((a, b) => num(b.social.published) - num(a.social.published)).map(x => `<tr><td><a href="#/advisors/${encodeURIComponent(x.id)}">${esc(x.name)}</a></td><td class="num">${fmt(num(x.social.published))}</td><td class="num">${orDash(socialSum(x, 'impressions'))}</td><td class="num">${orDash(socialSum(x, 'comments'))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total</td><td class="num">${fmt(sumBy(withSocial, x => num(x.social.published)))}</td><td class="num">${orDash(sumKnown(withSocial.map(x => socialSum(x, 'impressions'))))}</td><td class="num">${orDash(sumKnown(withSocial.map(x => socialSum(x, 'comments'))))}</td></tr></tfoot></table></div>
+      <p class="muted">Published counts each account a post went to. Impressions include Google profile views. A dash means not reported, not zero.</p></div>` : ''}`;
+}
+const COMPANY_FIELDS = ['visitors', 'googleViews', 'leads'];
+function editCompany(x) {
+  openModal(`<h2>${esc(x.name)}</h2><div class="form-grid"><label>Website<input name="pageUrl" placeholder="https://…" value="${esc(x.pageUrl)}"></label><label>Status<select name="status">${statusOptions(x.status)}</select></label></div>
+    <div class="section-title"><h3>Monthly analytics</h3><button type="button" class="btn btn-sm" id="add-month">+ Add month</button></div>
+    <div class="table-wrap"><table class="sub-table"><thead><tr><th>Month</th><th>Website visitors</th><th>Google profile views</th><th>Leads</th><th></th></tr></thead><tbody id="months">${monthlyRows(x.monthly, COMPANY_FIELDS)}</tbody></table></div>
+    <div class="modal-actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save</button></div>`, async () => {
+    Object.assign(x, { pageUrl: modalForm.pageUrl.value.trim(), status: modalForm.status.value, monthly: readMonthly($('#months'), COMPANY_FIELDS) });
+    await save(`${x.name} updated`);
+  });
+  $('#add-month').onclick = () => $('#months').insertAdjacentHTML('afterbegin', monthlyRow(nextMonthFor($('#months')), {}, COMPANY_FIELDS));
+}
+
 function advisorPage(el, p, months) {
-  const { x, manager } = p;
+  const { x, manager, company } = p;
   const m = state.advisorMonth;
   const prev = months[months.indexOf(m) - 1];
   const stat = (label, key, cls) => {
     const cur = entered(x, m, key), was = prev ? entered(x, prev, key) : null;
     return kpi(label, orDash(cur), cur !== null && was !== null ? delta(cur, was) : '', cls);
   };
-  const seen = latestVisitors(x, m), made = inMonth(x.posts, m), live = made.filter(i => i.status === 'published').length;
+  const seen = latestVisitors(x, m), made = inMonth(x.posts, m), waiting = made.filter(i => i.status !== 'published').length, published = entered(x, m, 'posts');
+  const views = company ? Object.keys(x.monthly || {}).filter(mm => mm <= m && entered(x, mm, 'googleViews') !== null).sort().pop() : null;
+  const lineStats = (x.posts || []).some(i => !blankNum(i.reach) || !blankNum(i.engagement));
   const work = workIn(x, m), next = upcoming(x), late = isAdmin() ? overdue(x) : [], ranks = latestRankings(x), videos = x.videos || [];
   const statMonths = Object.keys(x.monthly || {}).sort();
   const has = key => statMonths.some(mm => entered(x, mm, key) !== null);
@@ -132,28 +196,31 @@ function advisorPage(el, p, months) {
   const workList = list => `<ul class="work">${WORK_AREAS.concat([...new Set(list.map(w => w.area))].filter(a => !WORK_AREAS.includes(a))).flatMap(area => list.filter(w => w.area === area)).map(w => `<li><div><span class="muted">${esc(w.area)}</span><br>${esc(w.text)}${w.requested ? '<br><span class="asked">Requested by advisor</span>' : ''}</div>${workBadge(w.status)}</li>`).join('')}</ul>`;
   // Newest month first: the chosen month open, the rest folded away.
   const lines = (key, title, heads, row, none) => {
-    const list = x[key] || [], cur = inMonth(list, m);
-    const table = rows => `<div class="table-wrap"><table class="lines"><thead><tr>${heads}</tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
+    const list = x[key] || [], cur = inMonth(list, m), fold = key === 'posts' && !lineStats ? mergePosts : rows => rows;
+    const table = rows => `<div class="table-wrap"><table class="lines"><thead><tr>${heads}</tr></thead><tbody>${fold(rows).map(row).join('')}</tbody></table></div>`;
     const rest = [...new Set(list.map(i => (i.date || '').slice(0, 7)))].filter(mm => mm && mm !== m).sort().reverse();
     // Printed pages leave out private lines, so a card with nothing shared is left out too.
     return `<div class="card lines-card ${key === 'comms' && !list.some(i => i.shared) ? 'admin-only' : ''}"><div class="page-head"><h3>${title}</h3>${isAdmin() ? `<button class="btn btn-sm" data-edit="${key}">Edit</button>` : ''}</div>
       ${cur.length ? table(cur) : `<p class="muted">${none} in ${monthLabel(m)}.</p>`}
-      ${rest.map(mm => `<details><summary>${monthLabel(mm)} · ${inMonth(list, mm).length}</summary>${table(inMonth(list, mm))}</details>`).join('')}</div>`;
+      ${rest.map(mm => `<details><summary>${monthLabel(mm)} · ${fold(inMonth(list, mm)).length}</summary>${table(inMonth(list, mm))}</details>`).join('')}</div>`;
   };
-  const postLines = lines('posts', `Posts · ${monthLabel(m)}`, '<th>Date</th><th>Post</th><th>Status</th><th class="num">Reached</th><th class="num">Engagement</th>', i => `<tr><td class="nowrap">${dayLabel(i.date)}</td><td>${linkOrText(i.url, i.text)}<div class="stage">${esc(i.platform)}</div></td><td><span class="badge ${POST_BADGE[i.status] || 'building'}">${POST_STATUS[i.status] || POST_STATUS.draft}</span></td><td class="num">${blankNum(i.reach) ? '—' : fmt(i.reach)}</td><td class="num">${blankNum(i.engagement) ? '—' : fmt(i.engagement)}</td></tr>`, 'No posts recorded');
+  const postLines = lines('posts', `Posts · ${monthLabel(m)}`, `<th>Date</th><th>Post</th><th>Status</th>${lineStats ? '<th class="num">Reached</th><th class="num">Engagement</th>' : ''}`, i => `<tr><td class="nowrap">${dayLabel(i.date)}</td><td>${linkOrText(i.url, i.text)}<div class="stage">${esc(i.platform)}</div></td><td><span class="badge ${POST_BADGE[i.status] || 'building'}">${POST_STATUS[i.status] || POST_STATUS.draft}</span></td>${lineStats ? `<td class="num">${blankNum(i.reach) ? '—' : fmt(i.reach)}</td><td class="num">${blankNum(i.engagement) ? '—' : fmt(i.engagement)}</td>` : ''}</tr>`, 'No posts recorded');
   const commLines = isAdmin() || (x.comms || []).length ? lines('comms', `Communication · ${monthLabel(m)}`, `<th>Date</th><th>From</th><th>What was said</th>${isAdmin() ? '<th class="admin-only">Seen by</th>' : ''}`, i => `<tr class="${i.shared ? '' : 'admin-only'}"><td class="nowrap">${dayLabel(i.date)}</td><td class="nowrap">${i.from === 'us' ? 'One Stop' : 'Advisor'}<div class="stage">${esc(i.channel)}</div></td><td>${esc(i.text)}${isAdmin() && i.open ? '<br><span class="asked admin-only">Waiting on us</span>' : ''}</td>${isAdmin() ? `<td class="nowrap admin-only">${i.shared ? 'You and AEF' : 'Only you'}</td>` : ''}</tr>`, 'Nothing recorded') : '';
   el.innerHTML = `
-    <p style="margin-top:0"><a href="#/advisors">← All advisors</a></p>
+    ${company ? '' : '<p style="margin-top:0"><a href="#/advisors">← All advisors</a></p>'}
     <div class="page-head"><div><h2>${esc(x.name)}</h2><p class="muted">${esc(p.role)} · ${linkOrText(p.url)}</p><p style="margin-top:.4rem">${statusBadge(x.status)} <span class="stage">${esc(x.stage)}</span></p></div>
       <div class="toolbar">${advisorMonthPicker(months)}<button class="btn" id="adv-print">Print / PDF</button>
       ${isAdmin() ? '<button class="btn" id="adv-stats">Edit site & stats</button><button class="btn btn-primary" id="adv-plan">Edit work, videos & schedule</button>' : ''}</div></div>
-    <h3>Traffic${manager ? '' : ' and engagement'} · ${monthLabel(m)}</h3>
+    <h3>${company ? 'Company account' : 'Traffic and posts'} · ${monthLabel(m)}</h3>
     <div class="kpis">
-      ${seen && seen.month !== m ? kpi('Website visitors', fmt(seen.value), `${monthLabel(seen.month)}, latest count`) : stat('Website visitors', 'visitors')}${stat('Page views', 'pageViews')}${stat('Leads', 'leads')}
-      ${kpi('Posts prepared', fmt(made.length), entered(x, m, 'posts') !== null ? `${fmt(entered(x, m, 'posts'))} published` : live ? `${fmt(live)} published` : 'see the list below')}
-      ${manager ? '' : stat('People reached', 'reach') + stat('Engagement', 'engagement')}
+      ${seen && seen.month !== m ? kpi('Website visitors', fmt(seen.value), `${monthLabel(seen.month)}, latest count`) : stat('Website visitors', 'visitors')}${company ? kpi('Google profile views', orDash(views ? entered(x, views, 'googleViews') : null), views && views !== m ? `${monthLabel(views)}, latest count` : '') : has('pageViews') ? stat('Page views', 'pageViews') : ''}${stat('Leads', 'leads')}
+      ${published !== null ? kpi('Posts published', fmt(published), waiting ? `${fmt(waiting)} more prepared` : '') : kpi('Posts prepared', fmt(made.length), 'publishing not confirmed')}
+      ${company ? '' : scoreCard('Website health', x, m, 'siteHealth') + scoreCard('AI search score', x, m, 'aiScore')}
+      ${!manager && has('reach') ? stat('People reached', 'reach') : ''}${!manager && has('engagement') ? stat('Engagement', 'engagement') : ''}
     </div>
-    ${manager ? '' : '<p class="muted">Engagement is likes, comments, shares and clicks on social posts.</p>'}
+    ${!manager && has('engagement') ? '<p class="muted">Engagement is likes, comments, shares and clicks on social posts.</p>' : ''}
+    ${socialCard(x)}
+    ${company ? programBlock(m) : ''}
     ${manager && !(x.posts || []).length && !isAdmin() ? '' : postLines}
     ${commLines}
     <div class="grid-2">
@@ -164,6 +231,7 @@ function advisorPage(el, p, months) {
       ${videos.length || isAdmin() ? `<div class="card"><h3>Videos</h3>${videos.length ? `<ul class="work">${videos.map(v => `<li><div>${linkOrText(v.url, v.title)}${v.date ? `<br><span class="muted">${dayLabel(v.date)}</span>` : ''}</div></li>`).join('')}</ul>` : '<p class="muted">No video links yet. Add Dropbox links with the edit button above.</p>'}</div>` : ''}
       <div class="card"><h3>Google rankings</h3>${ranks.length ? `<div class="table-wrap"><table><thead><tr><th>Search term</th><th class="num">Position</th><th class="num">Change</th><th>Checked</th></tr></thead><tbody>${ranks.map(r => `<tr><td>${esc(r.keyword)}</td><td class="num">#${fmt(r.position)}</td><td class="num">${r.change === null ? '—' : r.change > 0 ? `<span class="up">▲ ${r.change}</span>` : r.change < 0 ? `<span class="down">▼ ${-r.change}</span>` : 'No change'}</td><td>${monthLabel(r.month, true)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No rankings entered yet.</p>'}</div>
       ${manager ? '' : `<div class="card"><h3>Social accounts</h3>${(x.socials || []).length ? `<div class="table-wrap"><table><thead><tr><th>Platform</th><th class="num">Followers</th></tr></thead><tbody>${x.socials.map(s => `<tr><td>${linkOrText(s.url, s.platform)}</td><td class="num">${num(s.followers) ? fmt(s.followers) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No social accounts managed yet.</p>'}</div>`}
+      ${company && has('googleViews') ? '<div class="card"><h3>Google profile views by month</h3><div class="chart-box"><canvas id="c-adv-google"></canvas></div></div>' : ''}
       ${has('visitors') ? '<div class="card"><h3>Visitors by month</h3><div class="chart-box"><canvas id="c-adv-traffic"></canvas></div></div>' : ''}
       ${!manager && has('engagement') ? '<div class="card"><h3>Engagement by month</h3><div class="chart-box"><canvas id="c-adv-eng"></canvas></div></div>' : ''}
     </div>
@@ -171,9 +239,10 @@ function advisorPage(el, p, months) {
   const bars = (id, key, color) => chart(id, { type: 'bar', data: { labels: statMonths.map(mm => monthLabel(mm, true)), datasets: [{ data: statMonths.map(mm => entered(x, mm, key)), backgroundColor: color, maxBarThickness: 48 }] }, options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } } });
   bars('c-adv-traffic', 'visitors', '#2f80ed');
   bars('c-adv-eng', 'engagement', '#ff5500');
+  bars('c-adv-google', 'googleViews', '#2f80ed');
   $('#adv-print').onclick = () => window.print();
   if (isAdmin()) {
-    $('#adv-stats').onclick = () => (manager ? editManager : editAgent)(x.id);
+    $('#adv-stats').onclick = () => (company ? editCompany(x) : (manager ? editManager : editAgent)(x.id));
     $('#adv-plan').onclick = () => editPlan(x);
     el.querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => editPlan(x, b.dataset.edit); });
   }
