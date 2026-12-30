@@ -93,6 +93,7 @@ function advisorList(el, months) {
       ${kpi('Waiting', fmt(items.filter(w => w.status === 'waiting').length), 'for approval or information')}
       ${kpi('Coming up', fmt(next.length), 'scheduled items')}
     </div>
+    ${open.length ? `<div class="card admin-only"><h3>Waiting on us (only admins see this list)</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>What they need</th></tr></thead><tbody>${open.map(c => `<tr><td class="nowrap">${dayLabel(c.date)}</td><td><a href="#/advisors/${encodeURIComponent(c.p.x.id)}">${esc(c.p.x.name)}</a></td><td>${esc(c.text)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     <div class="card">
       <div class="page-head" style="margin-bottom:.75rem"><h3 style="margin:0">All advisors · ${monthLabel(m)}</h3><input id="adv-search" placeholder="Search advisors…" aria-label="Search advisors" style="width:auto;margin:0;min-width:200px"></div>
       <div class="table-wrap"><table id="adv-tbl"><thead><tr><th>Advisor</th><th>Site</th><th>Working on</th><th class="num">Visitors</th><th class="num">Engagement</th><th class="num">Best Google rank</th><th>Next up</th></tr></thead>
@@ -106,7 +107,6 @@ function advisorList(el, months) {
           <td>${n ? `${esc(n.text)}<div class="stage">${dayLabel(n.date)}</div>` : '—'}</td></tr>`;
       }).join('') || '<tr><td colspan="7" class="empty">No advisors yet</td></tr>'}</tbody></table></div>
     </div>
-    ${open.length ? `<div class="card admin-only"><h3>Waiting on us (only admins see this list)</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>What they need</th></tr></thead><tbody>${open.map(c => `<tr><td class="nowrap">${dayLabel(c.date)}</td><td><a href="#/advisors/${encodeURIComponent(c.p.x.id)}">${esc(c.p.x.name)}</a></td><td>${esc(c.text)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     ${late.length ? `<div class="card admin-only"><h3>Past due (only admins see this list)</h3><div class="table-wrap"><table><tbody>${scheduleRows(late, 'error')}</tbody></table></div></div>` : ''}
     <div class="card"><h3>Upcoming schedule</h3>${next.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>Area</th><th>What</th></tr></thead><tbody>${scheduleRows(next)}</tbody></table></div>` : '<p class="muted">Nothing scheduled yet.</p>'}</div>`;
   $('#adv-search').oninput = e => { const q = e.target.value.toLowerCase(); el.querySelectorAll('#adv-tbl tr[data-name]').forEach(tr => { tr.hidden = !tr.dataset.name.includes(q); }); };

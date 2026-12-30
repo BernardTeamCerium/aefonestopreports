@@ -222,3 +222,4 @@ dialog::backdrop { background: rgba(22, 22, 22, .5); }
 .lines-card { margin-bottom: 1.25rem; }
 .lines-card .page-head { margin-bottom: .75rem; } .lines-card .page-head h3 { margin: 0; }
 .lines-card details { margin-top: .75rem; }
+.sub-table select { min-width: 8rem; }
