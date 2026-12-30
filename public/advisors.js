@@ -40,6 +40,8 @@ function fromPosts(x, m, key) {
 }
 // A figure nobody has entered shows as a dash, never as zero. A typed month total wins over the post lines.
 const entered = (x, m, key) => { const v = ((x.monthly || {})[m] || {})[key]; return !blankNum(v) ? num(v) : ['posts', 'reach', 'engagement'].includes(key) ? fromPosts(x, m, key) : null; };
+// Traffic arrives with the monthly report, so a month with no count yet shows the newest earlier one, named.
+const latestVisitors = (x, m) => { const mm = Object.keys(x.monthly || {}).filter(k => k <= m && entered(x, k, 'visitors') !== null).sort().pop(); return mm ? { month: mm, value: entered(x, mm, 'visitors') } : null; };
 const orDash = v => (v === null ? '—' : fmt(v));
 const workIn = (x, m) => (x.work || []).filter(w => w.month === m);
 const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999');
@@ -96,16 +98,16 @@ function advisorList(el, months) {
     ${open.length ? `<div class="card admin-only"><h3>Waiting on us (only admins see this list)</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>What they need</th></tr></thead><tbody>${open.map(c => `<tr><td class="nowrap">${dayLabel(c.date)}</td><td><a href="#/advisors/${encodeURIComponent(c.p.x.id)}">${esc(c.p.x.name)}</a></td><td>${esc(c.text)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     <div class="card">
       <div class="page-head" style="margin-bottom:.75rem"><h3 style="margin:0">All advisors · ${monthLabel(m)}</h3><input id="adv-search" placeholder="Search advisors…" aria-label="Search advisors" style="width:auto;margin:0;min-width:200px"></div>
-      <div class="table-wrap"><table id="adv-tbl"><thead><tr><th>Advisor</th><th>Site</th><th>Working on</th><th class="num">Visitors</th><th class="num">Engagement</th><th class="num">Best Google rank</th><th>Next up</th></tr></thead>
+      <div class="table-wrap"><table id="adv-tbl"><thead><tr><th>Advisor</th><th>Site</th><th>Working on</th><th class="num">Visitors</th><th class="num">Posts prepared</th><th class="num">Engagement</th><th class="num">Best Google rank</th><th>Next up</th></tr></thead>
       <tbody>${all.map(p => {
-        const w = workIn(p.x, m), n = upcoming(p.x)[0], r = latestRankings(p.x)[0];
+        const w = workIn(p.x, m), n = upcoming(p.x)[0], r = latestRankings(p.x)[0], seen = latestVisitors(p.x, m);
         const last = w.length ? null : (p.x.work || []).filter(i => i.month < m).sort((a, b) => b.month.localeCompare(a.month))[0];
         return `<tr data-name="${esc(p.x.name.toLowerCase())}"><td><a href="#/advisors/${encodeURIComponent(p.x.id)}"><strong>${esc(p.x.name)}</strong></a><div class="stage">${esc(p.role)}</div></td>
           <td>${statusBadge(p.x.status)}<div class="stage">${linkOrText(p.url, (p.url || '').replace(/^https?:\/\/(www\.)?|\/$/g, ''))}</div></td>
           <td>${w.length ? `${esc(w[0].text)}${w.length > 1 ? `<div class="stage">+ ${w.length - 1} more</div>` : ''}` : last ? `<span class="muted">${esc(last.text)}</span><div class="stage">Last entry: ${monthLabel(last.month)}</div>` : '—'}</td>
-          <td class="num">${orDash(entered(p.x, m, 'visitors'))}</td><td class="num">${orDash(entered(p.x, m, 'engagement'))}</td><td class="num">${r ? '#' + fmt(r.position) : '—'}</td>
+          <td class="num">${seen ? fmt(seen.value) : '—'}${seen && seen.month !== m ? `<div class="stage">${monthLabel(seen.month, true)}</div>` : ''}</td><td class="num">${fmt(inMonth(p.x.posts, m).length)}</td><td class="num">${orDash(entered(p.x, m, 'engagement'))}</td><td class="num">${r ? '#' + fmt(r.position) : '—'}</td>
           <td>${n ? `${esc(n.text)}<div class="stage">${dayLabel(n.date)}</div>` : '—'}</td></tr>`;
-      }).join('') || '<tr><td colspan="7" class="empty">No advisors yet</td></tr>'}</tbody></table></div>
+      }).join('') || '<tr><td colspan="8" class="empty">No advisors yet</td></tr>'}</tbody></table></div>
     </div>
     ${late.length ? `<div class="card admin-only"><h3>Past due (only admins see this list)</h3><div class="table-wrap"><table><tbody>${scheduleRows(late, 'error')}</tbody></table></div></div>` : ''}
     <div class="card"><h3>Upcoming schedule</h3>${next.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>Area</th><th>What</th></tr></thead><tbody>${scheduleRows(next)}</tbody></table></div>` : '<p class="muted">Nothing scheduled yet.</p>'}</div>`;
@@ -122,6 +124,7 @@ function advisorPage(el, p, months) {
     const cur = entered(x, m, key), was = prev ? entered(x, prev, key) : null;
     return kpi(label, orDash(cur), cur !== null && was !== null ? delta(cur, was) : '', cls);
   };
+  const seen = latestVisitors(x, m), made = inMonth(x.posts, m), live = made.filter(i => i.status === 'published').length;
   const work = workIn(x, m), next = upcoming(x), late = isAdmin() ? overdue(x) : [], ranks = latestRankings(x), videos = x.videos || [];
   const statMonths = Object.keys(x.monthly || {}).sort();
   const has = key => statMonths.some(mm => entered(x, mm, key) !== null);
@@ -146,8 +149,9 @@ function advisorPage(el, p, months) {
       ${isAdmin() ? '<button class="btn" id="adv-stats">Edit site & stats</button><button class="btn btn-primary" id="adv-plan">Edit work, videos & schedule</button>' : ''}</div></div>
     <h3>Traffic${manager ? '' : ' and engagement'} · ${monthLabel(m)}</h3>
     <div class="kpis">
-      ${stat('Website visitors', 'visitors')}${stat('Page views', 'pageViews')}${stat('Leads', 'leads')}
-      ${manager ? '' : stat('Posts', 'posts') + stat('People reached', 'reach') + stat('Engagement', 'engagement')}
+      ${seen && seen.month !== m ? kpi('Website visitors', fmt(seen.value), `${monthLabel(seen.month)}, latest count`) : stat('Website visitors', 'visitors')}${stat('Page views', 'pageViews')}${stat('Leads', 'leads')}
+      ${kpi('Posts prepared', fmt(made.length), entered(x, m, 'posts') !== null ? `${fmt(entered(x, m, 'posts'))} published` : live ? `${fmt(live)} published` : 'see the list below')}
+      ${manager ? '' : stat('People reached', 'reach') + stat('Engagement', 'engagement')}
     </div>
     ${manager ? '' : '<p class="muted">Engagement is likes, comments, shares and clicks on social posts.</p>'}
     ${manager && !(x.posts || []).length && !isAdmin() ? '' : postLines}
