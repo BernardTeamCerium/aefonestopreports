@@ -6,7 +6,7 @@ A login-protected reporting site that shows Allied Elite Financial everything On
 - **Business Overview** (admin only) – revenue, expenses, profit, campaign leads and cost per lead by month, plus a "Needs attention" list. Stored separately; the API refuses it to the client login.
 - **Summary** – one-page overview for the client: websites built (active/inactive), social accounts managed, posts deployed, total traffic, leads, sales manager pages, plus trend charts. Has a Print / PDF button.
 - **Finances** (admin only) – income, expenses and partner payouts line by line, with totals, partner split and what is still to confirm. Stored separately; the API refuses it to the client login.
-- **Advisors** – every advisor and manager site in one list, with a page for each person: work by month (with a tag on work the advisor asked for), video links, traffic, social engagement, Google rankings and upcoming schedule. The client can see all of it.
+- **Advisors** – every advisor and manager site in one list, with a page for each person: work by month (with a tag on work the advisor asked for), video links, every post with its status and results, traffic, social engagement, Google rankings, upcoming schedule and communication line by line. The client can see all of it except communication: those lines are removed by the API unless an admin ticks “Show AEF”.
 - **Agent Websites** – every agent website with active / in progress / inactive status and a stage note, total count, filter and search.
 - **Social Media** – every agent's managed social accounts and posts deployed per agent per month.
 - **Analytics** – collective traffic across all sites plus a per-agent drill-down.
@@ -41,6 +41,7 @@ All portal data and logins are stored in **Netlify Blobs** on the site — no da
 - *Monthly quick entry* – pick a month and type posts, reach, engagement, visitors, page views and leads for everyone at once. Leave unknown boxes empty.
 - Click any **Active/Inactive** badge to flip a status.
 - *Advisors → Add work or schedule* – add one item to several advisors at once. Open an advisor to edit their work, rankings and schedule.
+- *Open an advisor → Posts or Communication → Edit* – one line per post or message. Tick “Waiting on us” on a message to list it at the bottom of the Advisors tab until it is dealt with. Month totals add up from the post lines once those lines have reach or engagement figures; a total typed for the month wins.
 - *Business Overview → Add month* – enter that month's revenue, expenses and campaign numbers. Leave unknown boxes empty.
 - *Finances → Add line* – one line per invoice, expense or payout. Use "To confirm" until it matches an invoice or bank statement. Leave the amount empty if unknown.
 - *Download backup (JSON)* regularly (includes the business figures and finances, so keep it private); *Import JSON* restores one.

@@ -17,6 +17,7 @@
   },
   "homepage": "https://github.com/BernardTeamCerium/aefonestopreports#readme",
   "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
     "@netlify/blobs": "^11.1.9",
     "bcryptjs": "^3.0.3",
     "chart.js": "^4.6.1"

@@ -3,7 +3,7 @@
 /* ---------------- state ---------------- */
 const state = { user: null, data: null, business: null, businessMonth: null, finance: null, financeMonth: 'all', financeMode: 'all', advisorMonth: null, month: null, charts: [], websiteFilter: 'all', analyticsAgent: null };
 const PLATFORMS = ['Facebook', 'Instagram', 'LinkedIn', 'TikTok', 'YouTube', 'X (Twitter)', 'Google Business', 'Pinterest', 'Threads'];
-const COLORS = ['#161616', '#ff5500', '#f5a300', '#7a7a7a', '#c43c00', '#2f80ed', '#1f9d55', '#9b51e0'];
+const COLORS = ['#2f80ed', '#ff5500', '#f5a300', '#7a7a7a', '#c43c00', '#161616', '#1f9d55', '#9b51e0'];
 
 /* ---------------- helpers ---------------- */
 const $ = sel => document.querySelector(sel);
@@ -23,11 +23,26 @@ function monthLabel(m, short) {
 function allMonths() {
   const set = new Set();
   const { agents, managers } = state.data;
-  [...agents, ...managers].forEach(x => Object.keys(x.monthly || {}).forEach(m => set.add(m)));
+  [...agents, ...managers].forEach(x => {
+    Object.keys(x.monthly || {}).forEach(m => set.add(m));
+    (x.posts || []).forEach(p => { const m = (p.date || '').slice(0, 7); if (fromPosts(x, m, 'posts') !== null) set.add(m); });
+  });
   return [...set].filter(m => /^\d{4}-\d{2}$/.test(m)).sort();
 }
 const mstat = (entity, m, key) => num(((entity.monthly || {})[m] || {})[key]);
 const sumBy = (list, fn) => list.reduce((a, x) => a + fn(x), 0);
+// Adds up what was entered. Null when nobody has a figure, so "not known" never shows as 0.
+const sumKnown = values => { const known = values.filter(v => v !== null && v !== undefined); return known.length ? known.reduce((a, v) => a + v, 0) : null; };
+const known = (list, m, key) => sumKnown(list.map(x => entered(x, m, key)));
+// Growth counts only people with a figure in both months, so new reports don't look like growth.
+function likeForLike(list, m, p, key) {
+  if (!p) return '';
+  const both = list.filter(x => entered(x, m, key) !== null && entered(x, p, key) !== null);
+  if (!both.length) return '';
+  const text = delta(known(both, m, key), known(both, p, key));
+  const all = list.filter(x => entered(x, m, key) !== null).length;
+  return text && both.length < all ? `${text}, for the ${both.length} with both months` : text;
+}
 function prevMonth(m) { const ms = allMonths(); const i = ms.indexOf(m); return i > 0 ? ms[i - 1] : null; }
 function delta(cur, prev) {
   if (prev == null || prev === 0) return '';
@@ -47,6 +62,8 @@ function destroyCharts() { state.charts.forEach(c => c.destroy()); state.charts 
 function chart(id, config) {
   const el = document.getElementById(id);
   if (!el || !window.Chart) return;
+  Object.assign(Chart.defaults.font, { family: 'Manrope, system-ui, sans-serif', size: 13 });
+  Object.assign(Chart.defaults, { color: '#616973', borderColor: '#eeeff1' });
   config.options = Object.assign({ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }, config.options || {});
   state.charts.push(new Chart(el, config));
 }
@@ -134,22 +151,20 @@ function totals(m) {
     inactive: agents.length - active.length - building,
     socialsCount,
     managedAgents: managedAgents.length,
-    posts: sumBy(agents, a => mstat(a, m, 'posts')),
-    agentVisitors: sumBy(agents, a => mstat(a, m, 'visitors')),
-    agentViews: sumBy(agents, a => mstat(a, m, 'pageViews')),
-    agentLeads: sumBy(agents, a => mstat(a, m, 'leads')),
+    posts: known(agents, m, 'posts'),
+    agentVisitors: known(agents, m, 'visitors'),
+    agentViews: known(agents, m, 'pageViews'),
+    agentLeads: known(agents, m, 'leads'),
     mgrPages: managers.length,
     mgrActive: managers.filter(x => x.status === 'active').length,
     mgrAgents: sumBy(managers, x => num(x.agentsManaged)),
-    mgrVisitors: sumBy(managers, x => mstat(x, m, 'visitors')),
-    mgrViews: sumBy(managers, x => mstat(x, m, 'pageViews')),
-    mgrLeads: sumBy(managers, x => mstat(x, m, 'leads')),
+    mgrVisitors: known(managers, m, 'visitors'),
+    mgrViews: known(managers, m, 'pageViews'),
+    mgrLeads: known(managers, m, 'leads'),
   };
 }
 const STATUSES = { active: 'Active', building: 'In progress', inactive: 'Inactive' };
 const statusOptions = cur => Object.entries(STATUSES).map(([v, l]) => `<option value="${v}" ${v === (STATUSES[cur] ? cur : 'inactive') ? 'selected' : ''}>${l}</option>`).join('');
-// Traffic, posts and leads show a dash until at least one month has been entered, so a blank never reads as zero.
-const recorded = n => (allMonths().length ? fmt(n) : '—');
 const kpi = (label, value, sub = '', cls = '') => `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
 const statusBadge = (s, clickableId) => {
   const cls = STATUSES[s] ? s : 'inactive';
@@ -164,33 +179,34 @@ function viewSummary(el) {
   const m = state.month;
   const t = totals(m);
   const p = prevMonth(m);
-  const tp = p ? totals(p) : null;
-  const totalTraffic = t.agentVisitors + t.mgrVisitors;
+  const everyone = [...state.data.agents, ...state.data.managers];
+  const totalTraffic = known(everyone, m, 'visitors');
   const months = allMonths();
-  const allTimeVisitors = sumBy(months, mm => { const x = totals(mm); return x.agentVisitors + x.mgrVisitors; });
-  const allTimePosts = sumBy(months, mm => totals(mm).posts);
+  const allTimeVisitors = sumKnown(months.map(mm => known(everyone, mm, 'visitors')));
+  const allTimePosts = sumKnown(months.map(mm => totals(mm).posts));
+  const tracked = `${months.length} month${months.length === 1 ? '' : 's'} tracked`;
 
   const top = !m ? [] : [...state.data.agents].sort((a, b) => mstat(b, m, 'visitors') - mstat(a, m, 'visitors')).slice(0, 5);
 
   el.innerHTML = `
     <div class="page-head">
-      <div class="client-hero"><img src="/assets/aef-logo.svg" alt="${esc(state.data.settings.clientName)}">
-      <div><h2>${esc(state.data.settings.clientName)} — Marketing Summary</h2>
-      <p class="muted">Everything One Stop Marketing Solutions is building and managing for you · ${monthLabel(m) || 'No months recorded yet'}</p></div></div>
+      <div><h2>Marketing summary</h2><p class="muted">What One Stop Marketing Solutions is building and managing for ${esc(state.data.settings.clientName)}</p></div>
       <button class="btn" onclick="window.print()">Print / PDF</button>
     </div>
+    <section class="hero">
+      <div><div class="label">Website visitors · ${monthLabel(m) || 'no months yet'}</div><div class="value">${orDash(totalTraffic)}</div>
+        <div class="sub">${likeForLike(everyone, m, p, 'visitors') || 'across all agent and manager pages'}</div></div>
+      <div class="chart-box"><canvas id="c-hero"></canvas></div>
+    </section>
     <div class="kpis">
-      ${kpi('Agent websites built', fmt(t.active + t.inactive), `${fmt(t.active)} active · ${fmt(t.building)} more in progress`)}
+      ${kpi('Agent websites live', fmt(t.active), `${fmt(t.building)} more in progress`)}
+      ${kpi('Sales manager pages', fmt(t.mgrPages), `${fmt(t.mgrActive)} active${t.mgrAgents ? ` · ${fmt(t.mgrAgents)} agents managed` : ''}`)}
       ${kpi('Social accounts managed', fmt(t.socialsCount), `across ${fmt(t.managedAgents)} agents`)}
-      ${kpi('Posts deployed', recorded(t.posts), tp ? delta(t.posts, tp.posts) : monthLabel(m))}
-      ${kpi('Total website traffic', recorded(totalTraffic), tp ? delta(totalTraffic, tp.agentVisitors + tp.mgrVisitors) : 'visitors this month', 'navy')}
-      ${kpi('Leads generated', recorded(t.agentLeads + t.mgrLeads), 'from agent & manager pages', 'navy')}
-      ${kpi('Sales manager pages', fmt(t.mgrPages), `${fmt(t.mgrActive)} active${t.mgrAgents ? ` · ${fmt(t.mgrAgents)} agents under management` : ''}`, 'navy')}
-    </div>
-    <div class="kpis">
-      ${kpi('All-time visitors', recorded(allTimeVisitors), `${months.length} months tracked`)}
-      ${kpi('All-time posts', recorded(allTimePosts), `${months.length} months tracked`)}
-      ${kpi('Page views this month', recorded(t.agentViews + t.mgrViews), 'agent + manager pages')}
+      ${kpi('Posts deployed', orDash(t.posts), likeForLike(state.data.agents, m, p, 'posts') || monthLabel(m))}
+      ${kpi('Leads generated', orDash(sumKnown([t.agentLeads, t.mgrLeads])), 'from agent and manager pages')}
+      ${kpi('Page views', orDash(sumKnown([t.agentViews, t.mgrViews])), 'agent and manager pages')}
+      ${kpi('All-time visitors', orDash(allTimeVisitors), tracked)}
+      ${kpi('All-time posts', orDash(allTimePosts), tracked)}
     </div>
     <div class="grid-2">
       <div class="card"><h3>Collective traffic by month</h3><div class="chart-box"><canvas id="c-traffic"></canvas></div></div>
@@ -200,11 +216,14 @@ function viewSummary(el) {
       <div class="card"><h3>Agent website status</h3><div class="chart-box"><canvas id="c-status"></canvas></div></div>
       <div class="card"><h3>Top agents by traffic${m ? ` · ${monthLabel(m, true)}` : ''}</h3>
         <div class="table-wrap"><table><thead><tr><th>Agent</th><th>Status</th><th class="num">Visitors</th><th class="num">Posts</th><th class="num">Leads</th></tr></thead>
-        <tbody>${top.map(a => `<tr><td>${esc(a.name)}</td><td>${statusBadge(a.status)}</td><td class="num">${fmt(mstat(a, m, 'visitors'))}</td><td class="num">${fmt(mstat(a, m, 'posts'))}</td><td class="num">${fmt(mstat(a, m, 'leads'))}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">${m ? 'No agents yet' : 'No monthly traffic entered yet'}</td></tr>`}</tbody></table></div>
+        <tbody>${top.map(a => `<tr><td>${esc(a.name)}</td><td>${statusBadge(a.status)}</td><td class="num">${orDash(entered(a, m, 'visitors'))}</td><td class="num">${orDash(entered(a, m, 'posts'))}</td><td class="num">${orDash(entered(a, m, 'leads'))}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">${m ? 'No agents yet' : 'No monthly traffic entered yet'}</td></tr>`}</tbody></table></div>
       </div>
     </div>`;
 
   const labels = months.map(mm => monthLabel(mm, true));
+  chart('c-hero', { type: 'line', data: { labels, datasets: [{ label: 'Visitors', data: months.map(mm => known(everyone, mm, 'visitors')), borderColor: '#ff7a33', borderWidth: 3, pointRadius: 4, pointBackgroundColor: '#fff', pointBorderColor: '#ff7a33', fill: true, tension: .35,
+    backgroundColor: c => { const a = c.chart.chartArea; if (!a) return 'transparent'; const g = c.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom); g.addColorStop(0, 'rgba(255,122,51,.45)'); g.addColorStop(1, 'rgba(255,122,51,0)'); return g; } }] },
+    options: { plugins: { legend: { display: false } }, scales: { x: { grid: { display: false }, border: { display: false }, ticks: { color: '#c9ced6' } }, y: { beginAtZero: true, border: { display: false }, grid: { color: 'rgba(255,255,255,.09)' }, ticks: { color: '#c9ced6', maxTicksLimit: 5, precision: 0 } } } } });
   chart('c-traffic', { type: 'bar', data: { labels, datasets: [
     { label: 'Agent websites', data: months.map(mm => totals(mm).agentVisitors), backgroundColor: COLORS[0], stack: 's' },
     { label: 'Sales manager pages', data: months.map(mm => totals(mm).mgrVisitors), backgroundColor: COLORS[1], stack: 's' },
@@ -229,7 +248,7 @@ function viewWebsites(el) {
       ${kpi('Total websites', fmt(agents.length), 'built and in progress')}
       ${kpi('Active', fmt(active), agents.length ? Math.round(active / agents.length * 100) + '% of all sites' : '')}
       ${kpi('In progress', fmt(building), 'in development or scheduled')}
-      ${kpi('Inactive', fmt(agents.length - active - building), '', 'navy')}
+      ${kpi('Inactive', fmt(agents.length - active - building), '')}
     </div>
     <div class="card">
       <div class="toolbar" style="margin-bottom:.75rem">
@@ -253,6 +272,7 @@ function viewSocials(el) {
   const months = allMonths();
   const agents = [...state.data.agents].sort((a, b) => a.name.localeCompare(b.name));
   const accounts = sumBy(agents, a => (a.socials || []).length);
+  const followers = a => sumBy(a.socials || [], s => num(s.followers)); // 0 means nobody has entered it
   const byPlatform = {};
   agents.forEach(a => (a.socials || []).forEach(s => { byPlatform[s.platform] = (byPlatform[s.platform] || 0) + 1; }));
   const recent = months.slice(-6);
@@ -261,8 +281,8 @@ function viewSocials(el) {
     <div class="kpis">
       ${kpi('Accounts managed', fmt(accounts), `${Object.keys(byPlatform).length} platforms`)}
       ${kpi('Agents with socials', fmt(agents.filter(a => (a.socials || []).length).length))}
-      ${kpi(`Posts · ${monthLabel(m, true)}`, recorded(sumBy(agents, a => mstat(a, m, 'posts'))), '', 'navy')}
-      ${kpi('Total followers', fmt(sumBy(agents, a => sumBy(a.socials || [], s => num(s.followers)))), 'across managed accounts', 'navy')}
+      ${kpi(`Posts · ${monthLabel(m, true)}`, orDash(known(agents, m, 'posts')), '')}
+      ${kpi('Total followers', orDash(sumBy(agents, followers) || null), 'across managed accounts')}
     </div>
     <div class="grid-2">
       <div class="card"><h3>Accounts by platform</h3><div class="chart-box"><canvas id="c-plat"></canvas></div></div>
@@ -272,12 +292,12 @@ function viewSocials(el) {
       <div class="table-wrap"><table><thead><tr><th>Agent</th><th>Platforms</th><th class="num">Accounts</th><th class="num">Followers</th></tr></thead>
       <tbody>${agents.map(a => `<tr><td><strong>${esc(a.name)}</strong> ${statusBadge(a.status)}</td>
         <td>${(a.socials || []).map(s => safeUrl(s.url) ? `<a class="plat" href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.handle)}">${esc(s.platform)}</a>` : `<span class="plat" title="${esc(s.handle)}">${esc(s.platform)}</span>`).join('') || '<span class="muted">—</span>'}</td>
-        <td class="num">${(a.socials || []).length}</td><td class="num">${fmt(sumBy(a.socials || [], s => num(s.followers)))}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No agents yet</td></tr>'}</tbody></table></div>
+        <td class="num">${(a.socials || []).length}</td><td class="num">${orDash(followers(a) || null)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No agents yet</td></tr>'}</tbody></table></div>
     </div>
     <div class="card"><h3>Posts deployed per agent per month</h3>
       <div class="table-wrap"><table><thead><tr><th>Agent</th>${recent.map(mm => `<th class="num">${monthLabel(mm, true)}</th>`).join('')}<th class="num">Total</th></tr></thead>
-      <tbody>${agents.map(a => `<tr><td>${esc(a.name)}</td>${recent.map(mm => `<td class="num">${fmt(mstat(a, mm, 'posts'))}</td>`).join('')}<td class="num"><strong>${fmt(sumBy(recent, mm => mstat(a, mm, 'posts')))}</strong></td></tr>`).join('')}</tbody>
-      <tfoot><tr><td>All agents</td>${recent.map(mm => `<td class="num">${fmt(sumBy(agents, a => mstat(a, mm, 'posts')))}</td>`).join('')}<td class="num">${fmt(sumBy(recent, mm => sumBy(agents, a => mstat(a, mm, 'posts'))))}</td></tr></tfoot></table></div>
+      <tbody>${agents.map(a => `<tr><td>${esc(a.name)}</td>${recent.map(mm => `<td class="num">${orDash(entered(a, mm, 'posts'))}</td>`).join('')}<td class="num"><strong>${orDash(sumKnown(recent.map(mm => entered(a, mm, 'posts'))))}</strong></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>All agents</td>${recent.map(mm => `<td class="num">${orDash(known(agents, mm, 'posts'))}</td>`).join('')}<td class="num">${orDash(sumKnown(recent.map(mm => known(agents, mm, 'posts'))))}</td></tr></tfoot></table></div>
     </div>`;
   const plats = Object.keys(byPlatform);
   chart('c-plat', { type: 'doughnut', data: { labels: plats, datasets: [{ data: plats.map(p => byPlatform[p]), backgroundColor: COLORS }] } });
@@ -300,18 +320,18 @@ function viewAnalytics(el) {
     <div class="page-head"><div><h2>Website Analytics</h2><p class="muted">Collective traffic and individual agent performance · ${monthLabel(m)}</p></div></div>
     <h3>Collective traffic</h3>
     <div class="kpis">
-      ${kpi('Total visitors', fmt(t.agentVisitors + t.mgrVisitors), 'all agent & manager pages')}
-      ${kpi('Agent site visitors', fmt(t.agentVisitors))}
-      ${kpi('Manager page visitors', fmt(t.mgrVisitors))}
-      ${kpi('Total page views', fmt(t.agentViews + t.mgrViews), '', 'navy')}
-      ${kpi('Total leads', fmt(t.agentLeads + t.mgrLeads), '', 'navy')}
+      ${kpi('Total visitors', orDash(sumKnown([t.agentVisitors, t.mgrVisitors])), 'all agent & manager pages')}
+      ${kpi('Agent site visitors', orDash(t.agentVisitors))}
+      ${kpi('Manager page visitors', orDash(t.mgrVisitors))}
+      ${kpi('Total page views', orDash(sumKnown([t.agentViews, t.mgrViews])), '')}
+      ${kpi('Total leads', orDash(sumKnown([t.agentLeads, t.mgrLeads])), '')}
     </div>
     <div class="card"><h3>Traffic by agent · ${monthLabel(m, true)}</h3>
       <div class="table-wrap"><table><thead><tr><th>Agent</th><th>Status</th><th class="num">Visitors</th><th class="num">Page views</th><th class="num">Leads</th><th class="num">Share of traffic</th></tr></thead>
       <tbody>${agents.sort((x, y) => mstat(y, m, 'visitors') - mstat(x, m, 'visitors')).map(x => `<tr><td><a href="#/analytics" data-agent="${esc(x.id)}">${esc(x.name)}</a></td><td>${statusBadge(x.status)}</td>
-        <td class="num">${fmt(mstat(x, m, 'visitors'))}</td><td class="num">${fmt(mstat(x, m, 'pageViews'))}</td><td class="num">${fmt(mstat(x, m, 'leads'))}</td>
-        <td class="num">${t.agentVisitors ? (mstat(x, m, 'visitors') / t.agentVisitors * 100).toFixed(1) + '%' : '—'}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="2">All agents</td><td class="num">${fmt(t.agentVisitors)}</td><td class="num">${fmt(t.agentViews)}</td><td class="num">${fmt(t.agentLeads)}</td><td class="num">100%</td></tr></tfoot></table></div>
+        <td class="num">${orDash(entered(x, m, 'visitors'))}</td><td class="num">${orDash(entered(x, m, 'pageViews'))}</td><td class="num">${orDash(entered(x, m, 'leads'))}</td>
+        <td class="num">${t.agentVisitors && entered(x, m, 'visitors') !== null ? (mstat(x, m, 'visitors') / t.agentVisitors * 100).toFixed(1) + '%' : '—'}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="2">All agents</td><td class="num">${orDash(t.agentVisitors)}</td><td class="num">${orDash(t.agentViews)}</td><td class="num">${orDash(t.agentLeads)}</td><td class="num">100%</td></tr></tfoot></table></div>
     </div>
     <div class="card" id="agent-detail">
       <div class="page-head" style="margin-bottom:.5rem"><h3 style="margin:0">Individual agent analytics</h3>
@@ -319,19 +339,19 @@ function viewAnalytics(el) {
       ${a ? `
       <p class="muted" style="margin-top:0">${linkOrText(a.websiteUrl)} · ${statusBadge(a.status)}</p>
       <div class="kpis">
-        ${kpi('Visitors', fmt(mstat(a, m, 'visitors')), delta(mstat(a, m, 'visitors'), prevMonth(m) && mstat(a, prevMonth(m), 'visitors')))}
-        ${kpi('Page views', fmt(mstat(a, m, 'pageViews')))}
-        ${kpi('Leads', fmt(mstat(a, m, 'leads')), '', 'navy')}
-        ${kpi('Posts deployed', fmt(mstat(a, m, 'posts')), `${(a.socials || []).length} accounts managed`, 'navy')}
+        ${kpi('Visitors', orDash(entered(a, m, 'visitors')), likeForLike([a], m, prevMonth(m), 'visitors'))}
+        ${kpi('Page views', orDash(entered(a, m, 'pageViews')))}
+        ${kpi('Leads', orDash(entered(a, m, 'leads')), '')}
+        ${kpi('Posts deployed', orDash(entered(a, m, 'posts')), `${(a.socials || []).length} accounts managed`)}
       </div>
       <div class="chart-box"><canvas id="c-agent"></canvas></div>` : '<p class="empty">No agents yet</p>'}
     </div>`;
   el.querySelectorAll('[data-agent]').forEach(l => l.onclick = e => { e.preventDefault(); state.analyticsAgent = l.dataset.agent; route(); setTimeout(() => $('#agent-detail').scrollIntoView({ behavior: 'smooth' }), 50); });
   $('#agent-pick').onchange = e => { state.analyticsAgent = e.target.value; route(); setTimeout(() => $('#agent-detail').scrollIntoView(), 0); };
   if (a) chart('c-agent', { type: 'bar', data: { labels, datasets: [
-    { type: 'line', label: 'Visitors', data: months.map(mm => mstat(a, mm, 'visitors')), borderColor: COLORS[0], backgroundColor: COLORS[0], tension: .3, yAxisID: 'y' },
-    { type: 'line', label: 'Page views', data: months.map(mm => mstat(a, mm, 'pageViews')), borderColor: COLORS[2], backgroundColor: COLORS[2], tension: .3, yAxisID: 'y' },
-    { label: 'Leads', data: months.map(mm => mstat(a, mm, 'leads')), backgroundColor: COLORS[1], yAxisID: 'y2' },
+    { type: 'line', label: 'Visitors', data: months.map(mm => entered(a, mm, 'visitors')), borderColor: COLORS[0], backgroundColor: COLORS[0], tension: .3, yAxisID: 'y' },
+    { type: 'line', label: 'Page views', data: months.map(mm => entered(a, mm, 'pageViews')), borderColor: COLORS[2], backgroundColor: COLORS[2], tension: .3, yAxisID: 'y' },
+    { label: 'Leads', data: months.map(mm => entered(a, mm, 'leads')), backgroundColor: COLORS[1], yAxisID: 'y2' },
   ] }, options: { scales: { y: { beginAtZero: true, position: 'left' }, y2: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Leads' } } } } });
 }
 
@@ -347,17 +367,17 @@ function viewManagers(el) {
     <div class="kpis">
       ${kpi('Pages created', fmt(list.length), `${fmt(t.mgrActive)} active`)}
       ${kpi('Agents under management', fmt(t.mgrAgents), 'across all sales managers')}
-      ${kpi(`Visitors · ${monthLabel(m, true)}`, fmt(t.mgrVisitors), '', 'navy')}
-      ${kpi(`Leads · ${monthLabel(m, true)}`, fmt(t.mgrLeads), '', 'navy')}
+      ${kpi(`Visitors · ${monthLabel(m, true)}`, orDash(t.mgrVisitors), '')}
+      ${kpi(`Leads · ${monthLabel(m, true)}`, orDash(t.mgrLeads), '')}
     </div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Sales manager</th><th>Region / Team</th><th>Page</th><th>Launched</th><th class="num">Agents managed</th><th class="num">Visitors</th><th class="num">Leads</th><th>Status</th>${isAdmin() ? '<th></th>' : ''}</tr></thead>
       <tbody>${list.map(x => `<tr><td><strong>${esc(x.name)}</strong></td><td>${esc(x.region || '—')}</td><td>${linkOrText(x.pageUrl, 'View page')}</td><td>${esc(x.launchDate || '—')}</td>
-        <td class="num">${fmt(x.agentsManaged)}</td><td class="num">${fmt(mstat(x, m, 'visitors'))}</td><td class="num">${fmt(mstat(x, m, 'leads'))}</td><td>${statusBadge(x.status, x.id)}</td>
+        <td class="num">${fmt(x.agentsManaged)}</td><td class="num">${orDash(entered(x, m, 'visitors'))}</td><td class="num">${orDash(entered(x, m, 'leads'))}</td><td>${statusBadge(x.status, x.id)}</td>
         ${isAdmin() ? `<td><button class="btn btn-sm" data-edit="${esc(x.id)}">Edit</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="9" class="empty">No sales manager pages yet</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="4">Total</td><td class="num">${fmt(t.mgrAgents)}</td><td class="num">${fmt(t.mgrVisitors)}</td><td class="num">${fmt(t.mgrLeads)}</td><td colspan="${isAdmin() ? 2 : 1}"></td></tr></tfoot></table></div></div>
+      <tfoot><tr><td colspan="4">Total</td><td class="num">${fmt(t.mgrAgents)}</td><td class="num">${orDash(t.mgrVisitors)}</td><td class="num">${orDash(t.mgrLeads)}</td><td colspan="${isAdmin() ? 2 : 1}"></td></tr></tfoot></table></div></div>
     <div class="card"><h3>Sales manager page traffic by month</h3><div class="chart-box"><canvas id="c-mgr"></canvas></div></div>`;
   chart('c-mgr', { type: 'line', data: { labels: months.map(mm => monthLabel(mm, true)), datasets: list.map((x, i) => ({
-    label: x.name, data: months.map(mm => mstat(x, mm, 'visitors')), borderColor: COLORS[i % COLORS.length], backgroundColor: COLORS[i % COLORS.length], tension: .3 })) },
+    label: x.name, data: months.map(mm => entered(x, mm, 'visitors')), borderColor: COLORS[i % COLORS.length], backgroundColor: COLORS[i % COLORS.length], tension: .3 })) },
     options: { scales: { y: { beginAtZero: true } } } });
   bindAdminRowActions(el, 'managers');
   const add = $('#add-mgr'); if (add) add.onclick = () => editManager(null);

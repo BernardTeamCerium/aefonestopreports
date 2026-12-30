@@ -53,9 +53,9 @@ function viewFinance(el) {
       ${kpi('Money in', money(t.income), part('income'))}
       ${kpi('Expenses', money(t.expense), part('expense'))}
       ${kpi('Profit before split', money(t.profit), 'money in − expenses')}
-      ${kpi('Paid out', money(t.payout), part('payout'), 'navy')}
-      ${kpi('Left after payouts', money(t.left), 'on paper, not a bank balance', 'navy')}
-      ${kpi('Not paid yet', money(unpaid, true), `owed to us${bills == null ? '' : ` · we owe ${money(bills, true)}`}`, 'navy')}
+      ${kpi('Paid out', money(t.payout), part('payout'))}
+      ${kpi('Left after payouts', money(t.left), 'on paper, not a bank balance')}
+      ${kpi('Not paid yet', money(unpaid, true), `owed to us${bills == null ? '' : ` · we owe ${money(bills, true)}`}`)}
     </div>
     <div class="grid-2">
       <div class="card"><h3>Partner split</h3>${partners.length ? `<div class="table-wrap"><table><thead><tr><th>Partner</th><th class="num">Share</th><th class="num">Share of profit</th><th class="num">Payouts recorded</th><th class="num">Difference</th></tr></thead>

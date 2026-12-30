@@ -78,6 +78,12 @@ async function getData(store) {
   return seeded;
 }
 
+// What the client login may see: communication lines only when an admin marked them as shared.
+const clientView = db => {
+  const strip = x => ({ ...x, comms: (Array.isArray(x.comms) ? x.comms : []).filter(c => c && c.shared === true).map(({ open, ...c }) => c) });
+  return { ...db, agents: db.agents.map(strip), managers: (db.managers || []).map(strip) };
+};
+
 /* ---------- business overview (admin only, stored apart from client-visible data) ---------- */
 const optNum = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const text = (v, max) => String(v ?? '').slice(0, max);
@@ -165,7 +171,10 @@ export async function handle(request, { store, env, ip = 'local' }) {
 
     if (route === 'me' && method === 'GET') return json({ user });
 
-    if (route === 'data' && method === 'GET') return json(await getData(store));
+    if (route === 'data' && method === 'GET') {
+      const db = await getData(store);
+      return json(isAdmin ? db : clientView(db));
+    }
 
     if (route === 'data' && method === 'PUT') {
       if (!isAdmin) return adminOnly();

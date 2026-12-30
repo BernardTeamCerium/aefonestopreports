@@ -62,9 +62,9 @@ function viewBusiness(el) {
       ${kpi('Revenue', money(revenue), cur.partial ? 'partial: some income not recorded' : change(m => (m.partial ? null : bizRevenue(m))))}
       ${kpi('Expenses', money(cur.expenses), cur.expenses == null ? 'not recorded' : 'recorded costs')}
       ${kpi('Profit before split', money(net), net == null ? 'needs a complete month' : change(bizNet))}
-      ${kpi('Leads delivered', count(cur.internalLeads ?? cur.leads), change(m => m.internalLeads ?? m.leads), 'navy')}
-      ${kpi('Ad cost per lead', money(cpl, true), cpl == null ? 'ad spend not recorded' : 'actual ad spend ÷ leads', 'navy')}
-      ${kpi('Qualified leads', count(cur.qualified), cur.qualified != null && cur.leads ? `${(cur.qualified / cur.leads * 100).toFixed(1)}% of reported leads` : '', 'navy')}
+      ${kpi('Leads delivered', count(cur.internalLeads ?? cur.leads), change(m => m.internalLeads ?? m.leads))}
+      ${kpi('Ad cost per lead', money(cpl, true), cpl == null ? 'ad spend not recorded' : 'actual ad spend ÷ leads')}
+      ${kpi('Qualified leads', count(cur.qualified), cur.qualified != null && cur.leads ? `${(cur.qualified / cur.leads * 100).toFixed(1)}% of reported leads` : '')}
     </div>
     ${cur.note ? `<p class="muted">${esc(cur.note)}</p>` : ''}
     <div class="grid-2">

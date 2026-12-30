@@ -1,17 +1,25 @@
 'use strict';
 /* Advisors — a directory of every advisor and manager site, plus one page per person:
    work by month, traffic, social engagement, Google rankings and upcoming schedule.
-   Everything here is visible to the client. Uses helpers from app.js at call time.
+   The client can see all of it except communication lines not marked as shared. Uses helpers from app.js at call time.
 
    Extra fields kept on each agent / manager (all optional):
      work:     [{ month: 'YYYY-MM', area, text, status, requested }]   requested = the advisor asked for it
      videos:   [{ title, url, date: 'YYYY-MM-DD' or '' }]
      rankings: [{ keyword, month: 'YYYY-MM', position }]
-     schedule: [{ date: 'YYYY-MM-DD' or '', area, text, done }] */
+     schedule: [{ date: 'YYYY-MM-DD' or '', area, text, done }]
+     posts:    [{ date, platform, text, url, status, reach, engagement }]
+     comms:    [{ date, from: 'us' | 'advisor', channel, text, open, shared }]
+   comms are private: the server sends the client login only the lines marked shared. */
 
 const WORK_AREAS = ['Website', 'SEO', 'Content & social', 'Google profile', 'Reviews', 'Other'];
 const WORK_STATUS = { done: 'Done', doing: 'In progress', waiting: 'Waiting' };
 const WORK_BADGE = { done: 'active', doing: 'building', waiting: 'waiting' };
+
+const POST_STATUS = { published: 'Published', partial: 'Partly published', scheduled: 'Scheduled', approved: 'Approved', review: 'With advisor', draft: 'Draft' };
+const POST_BADGE = { published: 'active', approved: 'active', partial: 'waiting', review: 'waiting' };
+const POST_PLACES = ['LinkedIn', 'Facebook', 'Instagram', 'YouTube', 'Google profile', 'All accounts'];
+const CHANNELS = ['Email', 'Call', 'Meeting', 'Text'];
 
 const people = () => [
   ...state.data.agents.map(x => ({ x, manager: false, url: x.websiteUrl, role: x.title })),
@@ -20,8 +28,18 @@ const people = () => [
 const pad2 = n => String(n).padStart(2, '0');
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
 const dayLabel = d => { if (!d) return 'Date to be set'; const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); };
-// A figure nobody has entered shows as a dash, never as zero.
-const entered = (x, m, key) => { const v = ((x.monthly || {})[m] || {})[key]; return v === undefined || v === null || v === '' ? null : num(v); };
+const inMonth = (list, m) => (list || []).filter(i => (i.date || '').slice(0, 7) === m).sort((a, b) => b.date.localeCompare(a.date));
+const blankNum = v => v === undefined || v === null || v === '';
+// Month totals from the post lines, only once those lines carry results. A few posts noted by hand are not a total.
+function fromPosts(x, m, key) {
+  const live = inMonth(x.posts, m).filter(p => p.status === 'published');
+  if (!live.some(p => !blankNum(p.reach) || !blankNum(p.engagement))) return null;
+  if (key === 'posts') return live.length;
+  const nums = live.map(p => p[key]).filter(v => !blankNum(v));
+  return nums.length ? nums.reduce((a, v) => a + num(v), 0) : null;
+}
+// A figure nobody has entered shows as a dash, never as zero. A typed month total wins over the post lines.
+const entered = (x, m, key) => { const v = ((x.monthly || {})[m] || {})[key]; return !blankNum(v) ? num(v) : ['posts', 'reach', 'engagement'].includes(key) ? fromPosts(x, m, key) : null; };
 const orDash = v => (v === null ? '—' : fmt(v));
 const workIn = (x, m) => (x.work || []).filter(w => w.month === m);
 const byDate = (a, b) => (a.date || '9999').localeCompare(b.date || '9999');
@@ -31,7 +49,7 @@ const workBadge = s => `<span class="badge ${WORK_BADGE[s] || 'building'}">${WOR
 
 function advisorMonths() {
   const set = new Set([today().slice(0, 7)]);
-  people().forEach(({ x }) => { Object.keys(x.monthly || {}).forEach(m => set.add(m)); (x.work || []).forEach(w => set.add(w.month)); });
+  people().forEach(({ x }) => { Object.keys(x.monthly || {}).forEach(m => set.add(m)); (x.work || []).forEach(w => set.add(w.month)); [...(x.posts || []), ...(x.comms || [])].forEach(i => set.add((i.date || '').slice(0, 7))); });
   return [...set].filter(m => /^\d{4}-\d{2}$/.test(m)).sort();
 }
 // Latest position per keyword, with the reading before it for comparison.
@@ -64,6 +82,7 @@ function advisorList(el, months) {
   const items = all.flatMap(p => workIn(p.x, m));
   const next = all.flatMap(p => upcoming(p.x).map(s => ({ ...s, p }))).sort(byDate);
   const late = isAdmin() ? all.flatMap(p => overdue(p.x).map(s => ({ ...s, p }))).sort(byDate) : [];
+  const open = isAdmin() ? all.flatMap(p => (p.x.comms || []).filter(c => c.open).map(c => ({ ...c, p }))).sort((a, b) => b.date.localeCompare(a.date)) : [];
   const scheduleRows = (list, cls = '') => list.map(s => `<tr><td class="${cls}">${dayLabel(s.date)}</td><td><a href="#/advisors/${encodeURIComponent(s.p.x.id)}">${esc(s.p.x.name)}</a></td><td>${esc(s.area)}</td><td>${esc(s.text)}</td></tr>`).join('');
   el.innerHTML = `
     <div class="page-head"><div><h2>Advisors</h2><p class="muted">Every site we manage, what we are working on, and what is coming next</p></div>
@@ -71,8 +90,8 @@ function advisorList(el, months) {
     <div class="kpis">
       ${kpi('Sites live', fmt(all.filter(p => p.x.status === 'active').length), `of ${fmt(all.length)} advisors and managers`)}
       ${kpi('Work items', fmt(items.length), monthLabel(m))}
-      ${kpi('Waiting', fmt(items.filter(w => w.status === 'waiting').length), 'for approval or information', 'navy')}
-      ${kpi('Coming up', fmt(next.length), 'scheduled items', 'navy')}
+      ${kpi('Waiting', fmt(items.filter(w => w.status === 'waiting').length), 'for approval or information')}
+      ${kpi('Coming up', fmt(next.length), 'scheduled items')}
     </div>
     <div class="card">
       <div class="page-head" style="margin-bottom:.75rem"><h3 style="margin:0">All advisors · ${monthLabel(m)}</h3><input id="adv-search" placeholder="Search advisors…" aria-label="Search advisors" style="width:auto;margin:0;min-width:200px"></div>
@@ -87,6 +106,7 @@ function advisorList(el, months) {
           <td>${n ? `${esc(n.text)}<div class="stage">${dayLabel(n.date)}</div>` : '—'}</td></tr>`;
       }).join('') || '<tr><td colspan="7" class="empty">No advisors yet</td></tr>'}</tbody></table></div>
     </div>
+    ${open.length ? `<div class="card admin-only"><h3>Waiting on us (only admins see this list)</h3><div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>What they need</th></tr></thead><tbody>${open.map(c => `<tr><td class="nowrap">${dayLabel(c.date)}</td><td><a href="#/advisors/${encodeURIComponent(c.p.x.id)}">${esc(c.p.x.name)}</a></td><td>${esc(c.text)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     ${late.length ? `<div class="card admin-only"><h3>Past due (only admins see this list)</h3><div class="table-wrap"><table><tbody>${scheduleRows(late, 'error')}</tbody></table></div></div>` : ''}
     <div class="card"><h3>Upcoming schedule</h3>${next.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Advisor</th><th>Area</th><th>What</th></tr></thead><tbody>${scheduleRows(next)}</tbody></table></div>` : '<p class="muted">Nothing scheduled yet.</p>'}</div>`;
   $('#adv-search').oninput = e => { const q = e.target.value.toLowerCase(); el.querySelectorAll('#adv-tbl tr[data-name]').forEach(tr => { tr.hidden = !tr.dataset.name.includes(q); }); };
@@ -107,6 +127,18 @@ function advisorPage(el, p, months) {
   const has = key => statMonths.some(mm => entered(x, mm, key) !== null);
   const older = [...new Set((x.work || []).map(w => w.month))].filter(mm => mm !== m).sort().reverse();
   const workList = list => `<ul class="work">${WORK_AREAS.concat([...new Set(list.map(w => w.area))].filter(a => !WORK_AREAS.includes(a))).flatMap(area => list.filter(w => w.area === area)).map(w => `<li><div><span class="muted">${esc(w.area)}</span><br>${esc(w.text)}${w.requested ? '<br><span class="asked">Requested by advisor</span>' : ''}</div>${workBadge(w.status)}</li>`).join('')}</ul>`;
+  // Newest month first: the chosen month open, the rest folded away.
+  const lines = (key, title, heads, row, none) => {
+    const list = x[key] || [], cur = inMonth(list, m);
+    const table = rows => `<div class="table-wrap"><table class="lines"><thead><tr>${heads}</tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
+    const rest = [...new Set(list.map(i => (i.date || '').slice(0, 7)))].filter(mm => mm && mm !== m).sort().reverse();
+    // Printed pages leave out private lines, so a card with nothing shared is left out too.
+    return `<div class="card lines-card ${key === 'comms' && !list.some(i => i.shared) ? 'admin-only' : ''}"><div class="page-head"><h3>${title}</h3>${isAdmin() ? `<button class="btn btn-sm" data-edit="${key}">Edit</button>` : ''}</div>
+      ${cur.length ? table(cur) : `<p class="muted">${none} in ${monthLabel(m)}.</p>`}
+      ${rest.map(mm => `<details><summary>${monthLabel(mm)} · ${inMonth(list, mm).length}</summary>${table(inMonth(list, mm))}</details>`).join('')}</div>`;
+  };
+  const postLines = lines('posts', `Posts · ${monthLabel(m)}`, '<th>Date</th><th>Post</th><th>Status</th><th class="num">Reached</th><th class="num">Engagement</th>', i => `<tr><td class="nowrap">${dayLabel(i.date)}</td><td>${linkOrText(i.url, i.text)}<div class="stage">${esc(i.platform)}</div></td><td><span class="badge ${POST_BADGE[i.status] || 'building'}">${POST_STATUS[i.status] || POST_STATUS.draft}</span></td><td class="num">${blankNum(i.reach) ? '—' : fmt(i.reach)}</td><td class="num">${blankNum(i.engagement) ? '—' : fmt(i.engagement)}</td></tr>`, 'No posts recorded');
+  const commLines = isAdmin() || (x.comms || []).length ? lines('comms', `Communication · ${monthLabel(m)}`, `<th>Date</th><th>From</th><th>What was said</th>${isAdmin() ? '<th class="admin-only">Seen by</th>' : ''}`, i => `<tr class="${i.shared ? '' : 'admin-only'}"><td class="nowrap">${dayLabel(i.date)}</td><td class="nowrap">${i.from === 'us' ? 'One Stop' : 'Advisor'}<div class="stage">${esc(i.channel)}</div></td><td>${esc(i.text)}${isAdmin() && i.open ? '<br><span class="asked admin-only">Waiting on us</span>' : ''}</td>${isAdmin() ? `<td class="nowrap admin-only">${i.shared ? 'You and AEF' : 'Only you'}</td>` : ''}</tr>`, 'Nothing recorded') : '';
   el.innerHTML = `
     <p style="margin-top:0"><a href="#/advisors">← All advisors</a></p>
     <div class="page-head"><div><h2>${esc(x.name)}</h2><p class="muted">${esc(p.role)} · ${linkOrText(p.url)}</p><p style="margin-top:.4rem">${statusBadge(x.status)} <span class="stage">${esc(x.stage)}</span></p></div>
@@ -115,9 +147,11 @@ function advisorPage(el, p, months) {
     <h3>Traffic${manager ? '' : ' and engagement'} · ${monthLabel(m)}</h3>
     <div class="kpis">
       ${stat('Website visitors', 'visitors')}${stat('Page views', 'pageViews')}${stat('Leads', 'leads')}
-      ${manager ? '' : stat('Posts', 'posts', 'navy') + stat('People reached', 'reach', 'navy') + stat('Engagement', 'engagement', 'navy')}
+      ${manager ? '' : stat('Posts', 'posts') + stat('People reached', 'reach') + stat('Engagement', 'engagement')}
     </div>
     ${manager ? '' : '<p class="muted">Engagement is likes, comments, shares and clicks on social posts.</p>'}
+    ${manager && !(x.posts || []).length && !isAdmin() ? '' : postLines}
+    ${commLines}
     <div class="grid-2">
       <div class="card"><h3>What we worked on · ${monthLabel(m)}</h3>${work.length ? workList(work) : '<p class="muted">No work entered for this month.</p>'}</div>
       <div class="card"><h3>Upcoming schedule</h3>
@@ -137,6 +171,7 @@ function advisorPage(el, p, months) {
   if (isAdmin()) {
     $('#adv-stats').onclick = () => (manager ? editManager : editAgent)(x.id);
     $('#adv-plan').onclick = () => editPlan(x);
+    el.querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => editPlan(x, b.dataset.edit); });
   }
 }
 
@@ -149,26 +184,44 @@ const planRows = {
   videos: v => `<tr><td><input name="title" value="${esc(v.title)}" placeholder="e.g. 60 second promo" required style="min-width:180px"></td><td><input type="url" name="url" value="${esc(v.url)}" placeholder="https://www.dropbox.com/…" pattern="https?://.*" required style="min-width:260px"></td><td><input type="date" name="date" value="${esc(v.date)}"></td>${rmCell}</tr>`,
   rankings: r => `<tr><td><input name="keyword" value="${esc(r.keyword)}" placeholder="e.g. retirement planning tampa" required style="min-width:220px"></td><td><input type="month" name="month" value="${esc(r.month)}" required></td><td><input type="number" min="1" name="position" value="${esc(r.position)}" required style="width:90px"></td>${rmCell}</tr>`,
   schedule: s => `<tr><td><input type="date" name="date" value="${esc(s.date)}"></td><td><select name="area">${optionsFor(WORK_AREAS, s.area)}</select></td><td><input name="text" value="${esc(s.text)}" required style="min-width:220px"></td><td><input type="checkbox" name="done" aria-label="Done" ${s.done ? 'checked' : ''}></td>${rmCell}</tr>`,
+  posts: p => `<tr><td><input type="date" name="date" value="${esc(p.date)}" required></td><td><select name="platform">${optionsFor(POST_PLACES, p.platform)}</select></td><td><input name="text" value="${esc(p.text)}" placeholder="What the post is about" required style="min-width:220px"></td><td><input type="url" name="url" value="${esc(p.url)}" placeholder="https://…" pattern="https?://.*" style="min-width:160px"></td><td><select name="status">${Object.entries(POST_STATUS).map(([v, l]) => `<option value="${v}" ${v === (p.status || 'published') ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><input type="number" min="0" name="reach" value="${esc(p.reach)}" style="width:90px"></td><td><input type="number" min="0" name="engagement" value="${esc(p.engagement)}" style="width:90px"></td>${rmCell}</tr>`,
+  comms: c => `<tr><td><input type="date" name="date" value="${esc(c.date)}" required></td><td><select name="from"><option value="advisor">Advisor</option><option value="us" ${c.from === 'us' ? 'selected' : ''}>One Stop</option></select></td><td><select name="channel">${optionsFor(CHANNELS, c.channel)}</select></td><td><input name="text" value="${esc(c.text)}" required style="min-width:280px"></td><td><input type="checkbox" name="open" aria-label="Waiting on us" ${c.open ? 'checked' : ''}></td><td><input type="checkbox" name="shared" aria-label="Show to AEF staff" ${c.shared ? 'checked' : ''}></td>${rmCell}</tr>`,
 };
-function editPlan(x) {
-  const m = state.advisorMonth;
-  const section = (key, title, heads, rows) => `<div class="section-title"><h3>${title}</h3><button type="button" class="btn btn-sm" data-add="${key}">+ Add</button></div>
+const newestFirst = list => [...(list || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+const lineEditors = {
+  posts: { title: 'Posts', note: 'AEF staff can see everything entered here. Leave reach and engagement empty if unknown.', heads: ['Date', 'Where', 'Post', 'Link (optional)', 'Status', 'Reached', 'Engagement'],
+    read: f => ({ date: f('date').value, platform: f('platform').value, text: f('text').value.trim(), url: f('url').value.trim(), status: f('status').value, reach: f('reach').value === '' ? null : num(f('reach').value), engagement: f('engagement').value === '' ? null : num(f('engagement').value) }) },
+  comms: { title: 'Communication', note: 'Only you see these lines, unless you tick “Show AEF”. Never type passwords here.', heads: ['Date', 'From', 'How', 'What was said', 'Waiting on us', 'Show AEF'],
+    read: f => ({ date: f('date').value, from: f('from').value, channel: f('channel').value, text: f('text').value.trim(), open: f('open').checked, shared: f('shared').checked }) },
+};
+const planSection = (key, title, heads, rows) => `<div class="section-title"><h3>${title}</h3><button type="button" class="btn btn-sm" data-add="${key}">+ Add</button></div>
     <div class="table-wrap"><table class="sub-table"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}<th></th></tr></thead><tbody id="plan-${key}">${rows.map(planRows[key]).join('')}</tbody></table></div>`;
+const readPlan = (key, fn) => [...modalForm.querySelectorAll(`#plan-${key} tr`)].map(tr => fn(n => tr.querySelector(`[name=${n}]`)));
+const wireAdd = blank => modalForm.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => $(`#plan-${b.dataset.add}`).insertAdjacentHTML('afterbegin', planRows[b.dataset.add](blank[b.dataset.add])); });
+function editPlan(x, only) {
+  if (only) {
+    const e = lineEditors[only];
+    openModal(`<h2>${esc(x.name)}</h2><p class="muted">${e.note}</p>${planSection(only, e.title, e.heads, newestFirst(x[only]))}
+      <div class="modal-actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save</button></div>`, async () => {
+      x[only] = readPlan(only, e.read);
+      await save(`${x.name} updated`);
+    });
+    return wireAdd({ [only]: { date: today() } });
+  }
+  const m = state.advisorMonth;
   openModal(`<h2>${esc(x.name)}</h2><p class="muted">The client can see everything entered here.</p>
-    ${section('work', 'Work by month', ['Month', 'Area', 'What', 'Status', 'Advisor asked'], [...(x.work || [])].sort((a, b) => b.month.localeCompare(a.month)))}
-    ${section('videos', 'Videos', ['Title', 'Dropbox link', 'Date (optional)'], x.videos || [])}
-    ${section('rankings', 'Google rankings', ['Search term', 'Month', 'Position'], [...(x.rankings || [])].sort((a, b) => b.month.localeCompare(a.month)))}
-    ${section('schedule', 'Upcoming schedule', ['Date (optional)', 'Area', 'What', 'Done'], [...(x.schedule || [])].sort(byDate))}
+    ${planSection('work', 'Work by month', ['Month', 'Area', 'What', 'Status', 'Advisor asked'], [...(x.work || [])].sort((a, b) => b.month.localeCompare(a.month)))}
+    ${planSection('videos', 'Videos', ['Title', 'Dropbox link', 'Date (optional)'], x.videos || [])}
+    ${planSection('rankings', 'Google rankings', ['Search term', 'Month', 'Position'], [...(x.rankings || [])].sort((a, b) => b.month.localeCompare(a.month)))}
+    ${planSection('schedule', 'Upcoming schedule', ['Date (optional)', 'Area', 'What', 'Done'], [...(x.schedule || [])].sort(byDate))}
     <div class="modal-actions"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn btn-primary" value="save">Save</button></div>`, async () => {
-    const read = (key, fn) => [...modalForm.querySelectorAll(`#plan-${key} tr`)].map(tr => fn(n => tr.querySelector(`[name=${n}]`)));
-    x.work = read('work', f => ({ month: f('month').value, area: f('area').value, text: f('text').value.trim(), status: f('status').value, requested: f('requested').checked }));
-    x.videos = read('videos', f => ({ title: f('title').value.trim(), url: f('url').value.trim(), date: f('date').value }));
-    x.rankings = read('rankings', f => ({ keyword: f('keyword').value.trim(), month: f('month').value, position: num(f('position').value) }));
-    x.schedule = read('schedule', f => ({ date: f('date').value, area: f('area').value, text: f('text').value.trim(), done: f('done').checked }));
+    x.work = readPlan('work', f => ({ month: f('month').value, area: f('area').value, text: f('text').value.trim(), status: f('status').value, requested: f('requested').checked }));
+    x.videos = readPlan('videos', f => ({ title: f('title').value.trim(), url: f('url').value.trim(), date: f('date').value }));
+    x.rankings = readPlan('rankings', f => ({ keyword: f('keyword').value.trim(), month: f('month').value, position: num(f('position').value) }));
+    x.schedule = readPlan('schedule', f => ({ date: f('date').value, area: f('area').value, text: f('text').value.trim(), done: f('done').checked }));
     await save(`${x.name} updated`);
   });
-  const blank = { work: { month: m }, videos: {}, rankings: { month: m }, schedule: {} };
-  modalForm.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => $(`#plan-${b.dataset.add}`).insertAdjacentHTML('afterbegin', planRows[b.dataset.add](blank[b.dataset.add])); });
+  wireAdd({ work: { month: m }, videos: {}, rankings: { month: m }, schedule: {} });
 }
 
 /* Add the same work item or scheduled item to several advisors at once. */
